@@ -174,7 +174,8 @@ audio { max-width: 100%; }
 .voice-decoration span { width: clamp(6px,2vw,18px); max-height: 25vw; background: currentColor; border-radius: var(--full); opacity: .75; }
 .welcome-form { width: min(100%,460px); align-self: center; justify-self: center; padding: clamp(24px,4vw,48px); }
 .welcome-form form { margin-top: 1.35rem; }
-.welcome-form .text-button { margin-top: .65rem; padding-inline: 0; }
+.welcome-form .text-button { margin-top: .65rem; }
+.welcome-form .text-button, .review-back { padding-inline: .75rem; margin-inline-start: -.75rem; }
 @media (max-width: 930px) {
   .app { grid-template-columns: 155px minmax(0,1fr); }
 }
@@ -320,7 +321,6 @@ audio { max-width: 100%; }
 .interview-confirm { display: grid; gap: .5rem; padding: .75rem; }
 .interview-confirm .actions { margin: 0; }
 .review-title { margin: 0 0 .45rem; font-size: clamp(1.4rem, 3vw, 2.15rem); font-weight: 650; }
-.review-back { padding-inline-start: 0; }
 .mark-history { margin-top: 1.35rem; }
 .mark-history-meta { margin-inline-start: auto; }
 .answer-playback { display: grid; gap: .45rem; margin: .8rem 0; }
