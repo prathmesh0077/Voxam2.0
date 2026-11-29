@@ -1,6 +1,7 @@
 package dev.voxam.exam;
 
 import dev.voxam.Api.User;
+import dev.voxam.classes.Evaluations;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -36,18 +37,19 @@ public class Exam {
                               HttpServletRequest request) {
         var student = user(request,"STUDENT");
         return tx.execute(status -> {
-            var existing = db.sql("select id from attempt where evaluation_id=? and student_id=?")
+            lockEvaluationForAttempt(id);
+            var existing = db.sql("""
+                select a.id from attempt a join evaluation e on e.id=a.evaluation_id
+                join membership m on m.class_id=e.class_id and m.student_id=a.student_id
+                where a.evaluation_id=? and a.student_id=?
+                """)
                 .params(id,student.id()).query(Long.class).optional();
             if (existing.isPresent()) return Map.of("id",existing.get());
             var evaluation = db.sql("""
                 select e.* from evaluation e join membership m on m.class_id=e.class_id
                 where e.id=? and m.student_id=? and e.published and e.stopped_at is null
-                  and now() between e.opens_at and e.closes_at
-                for update of e
+                  and statement_timestamp() between e.opens_at and e.closes_at
                 """).params(id,student.id()).query().listOfRows().stream().findFirst().orElseThrow(() -> missing());
-            existing = db.sql("select id from attempt where evaluation_id=? and student_id=?")
-                .params(id,student.id()).query(Long.class).optional();
-            if (existing.isPresent()) return Map.of("id",existing.get());
             List<Long> sources = new ArrayList<>();
             if (evaluation.get("syllabus_id") instanceof Long syllabus) sources.add(syllabus);
             if (Boolean.TRUE.equals(evaluation.get("requires_project"))) {
@@ -70,12 +72,14 @@ public class Exam {
         var teacher = user(request,"TEACHER");
         tx.executeWithoutResult(status -> {
             var evaluation = db.sql("""
-                select e.stopped_at,e.published and now() between e.opens_at and e.closes_at as accepting
+                select e.stopped_at
                 from evaluation e join classroom c on c.id=e.class_id
-                where e.id=? and c.teacher_id=? for update of e
+                where e.id=? and c.teacher_id=? and c.deleted_at is null for update of e
                 """).params(id,teacher.id()).query().listOfRows().stream().findFirst().orElseThrow(() -> missing());
             if (evaluation.get("stopped_at") != null) return;
-            if (!Boolean.TRUE.equals(evaluation.get("accepting"))) throw conflict("Only open evaluations can be stopped.");
+            boolean active = db.sql("select " + Evaluations.CAN_STOP + " from evaluation e where e.id=?")
+                .param(id).query(Boolean.class).single();
+            if (!active) throw conflict("Only active evaluations can be stopped.");
             db.sql("update evaluation set stopped_at=now() where id=?").param(id).update();
             var attempts = db.sql("""
                 select id from attempt where evaluation_id=? and state in ('IN_PROGRESS','EXTENDED','PAUSED','INTERRUPTED','AWAITING_END')
@@ -529,12 +533,16 @@ public class Exam {
     }
 
     void lockEvaluationForAttempt(long evaluation) {
+        db.sql("""
+            select c.id from classroom c join evaluation e on e.class_id=c.id
+            where e.id=? and c.deleted_at is null for share of c
+            """).param(evaluation).query(Long.class).optional().orElseThrow(() -> missing());
         db.sql("select id from evaluation where id=? for update").param(evaluation).query(Long.class).single();
     }
 
     private Map<String,Object> owned(long id,User who,boolean lock) {
         return db.sql(BASE + """
-            where a.id=? and a.student_id=? and exists
+            where a.id=? and a.student_id=? and c.deleted_at is null and exists
                 (select 1 from membership where class_id=e.class_id and student_id=a.student_id)
             """ + (lock ? " for update of a" : "")).params(id,who.id()).query().listOfRows().stream().findFirst().orElseThrow(() -> missing());
     }
@@ -626,7 +634,7 @@ public class Exam {
 
     private static final String BASE = """
         select a.*,e.title,e.class_id,e.pass_mark,e.initial_seconds,e.cap_seconds,e.difficulty,e.difficulty_floor,
-          e.stopped_at,e.stopped_at is null and now() between e.opens_at and e.closes_at as accepting
-        from attempt a join evaluation e on e.id=a.evaluation_id
+          e.stopped_at,e.stopped_at is null and statement_timestamp() between e.opens_at and e.closes_at as accepting
+        from attempt a join evaluation e on e.id=a.evaluation_id join classroom c on c.id=e.class_id
         """;
 }

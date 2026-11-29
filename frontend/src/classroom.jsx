@@ -16,7 +16,8 @@ export function Classroom({id,user}) {
   const [picker, setPicker] = useState(null)
   const [stopping, setStopping] = useState(null)
   const [infoId, setInfoId] = useState(null)
-  const [customizing, setCustomizing] = useState(false)
+  const [classAction, setClassAction] = useState(null)
+  const closeSettings = () => setClassAction(null)
   const refresh = () => setRevision(value => value + 1)
   const classroom = useResource(() => api('/classes/'+id),[id,revision])
   const evaluations = useResource(() => api('/classes/'+id+'/evaluations'),[id,revision],5000)
@@ -31,7 +32,7 @@ export function Classroom({id,user}) {
       projectId ? {projectId} : undefined)).id
     location.assign('/attempts/'+attempt)
   }
-  if (classroom.error) return <Notice error>{classroom.error}</Notice>
+  if (classroom.error) return <><ClassBack/><Notice error>{classroom.error}</Notice></>
   if (!classroom.data) return <p>Opening class…</p>
   if (review) return <Review id={review} back={() => {
     refresh()
@@ -42,21 +43,45 @@ export function Classroom({id,user}) {
   const history = tab === 'History'
   const rows = evaluations.data?.filter(evaluation => evaluation.all_students_graded === history)
   const info = evaluations.data?.find(evaluation => evaluation.id === infoId)
+  const activeEvaluations = evaluations.data?.filter(evaluation => evaluation.can_stop) ?? []
   return <>
     <div className="section-title class-toolbar">
-      <a className="back" href="/classes">All classes</a>
-      {teacher && <button type="button" className="secondary" onClick={() => setCustomizing(true)}>Customize card</button>}
+      <ClassBack/>
+      {teacher && <button type="button" className="class-toolbar-button" aria-label="Class settings" title="Class settings"
+        aria-haspopup="dialog" onClick={() => setClassAction('settings')}><span className="nerd-icon" aria-hidden="true">{'\uf013'}</span></button>}
     </div>
     <div className="class-hero" style={classColorStyle(item.color)}><span className="banner-print" aria-hidden="true"/>
       <div><p className="profile-identity"><Avatar profile={{...item,name:item.teacher}} size="small"/>{item.teacher}</p><h1>{item.name}</h1></div></div>
-    {customizing && <ClassroomDialog title="Customize card" close={() => setCustomizing(false)}>
+    {classAction === 'settings' && <ClassroomDialog title="Class settings" close={closeSettings}>
+      <div className="actions">
+        <button type="button" className="text-button" onClick={() => setClassAction('color')}>Customize card</button>
+        <button type="button" className="text-button class-delete" onClick={() => setClassAction('delete')}>Delete class</button>
+      </div>
+    </ClassroomDialog>}
+    {classAction === 'color' && <ClassroomDialog title="Customize card" close={closeSettings}>
       <Form button="Save color" run={async fields => {
         await api('/classes/'+id+'/color','PATCH',{color:Number(fields.get('color'))})
-        setCustomizing(false)
+        closeSettings()
         refresh()
       }}>
         <ClassColorPicker initial={item.color} previewTitle={item.name}/>
       </Form>
+    </ClassroomDialog>}
+    {classAction === 'delete' && <ClassroomDialog title="Delete class?" close={closeSettings}>
+      <p><strong>{item.name}</strong> will be removed from your Classroom and your students’ Classroom. Its materials, evaluations, and grades will no longer be accessible through the class.</p>
+      {activeEvaluations.length > 0 && <>
+        <Notice error>Stop the following evaluations before deleting this class.</Notice>
+        <ul>{activeEvaluations.map(evaluation => <li key={evaluation.id}>{evaluation.title}</li>)}</ul>
+      </>}
+      <div className="class-delete-confirm">
+        <Form button="Delete class" disabled={!evaluations.data || !!evaluations.error || activeEvaluations.length > 0}
+          run={async () => {
+            await api('/classes/'+id,'DELETE')
+            location.assign('/classes')
+          }}>
+          <button type="button" className="text-button" onClick={closeSettings}>Cancel</button>
+        </Form>
+      </div>
     </ClassroomDialog>}
     <nav className="tabs" aria-label="Class sections">
       {tabs.map(value => <button key={value} aria-current={value === tab ? 'page' : undefined} onClick={() => {
@@ -116,6 +141,12 @@ export function Classroom({id,user}) {
   </>
 }
 
+function ClassBack() {
+  return <a className="class-toolbar-button" href="/classes" aria-label="Back to all classes" title="Back to all classes">
+    <span aria-hidden="true">←</span>
+  </a>
+}
+
 function EvaluationRow({evaluation,teacher,review,showInfo,start,edit,publish,stop}) {
   const [expanded,setExpanded] = useState(false)
   const menu = useRef(null)
@@ -126,7 +157,7 @@ function EvaluationRow({evaluation,teacher,review,showInfo,start,edit,publish,st
     evaluation.attempt_id ? 'Open attempt' : 'Start viva'
   const roleActions = teacher ? evaluation.published
     ? [[expanded ? 'Hide student attempts' : 'Show student attempts', () => setExpanded(value => !value)],
-      ...(evaluation.accepting ? [['Stop evaluation', stop]] : [])]
+      ...(evaluation.can_stop ? [['Stop evaluation', stop]] : [])]
     : [['Edit draft', edit], ['Publish', publish]]
     : canStart ? [[startLabel,start]] : []
   const actions = [['More info',showInfo], ...roleActions]

@@ -13,6 +13,14 @@ import static dev.voxam.Api.*;
 @RestController
 @RequestMapping("/api")
 public class Evaluations {
+    public static final String CAN_STOP = """
+        (e.published and e.stopped_at is null and (
+            statement_timestamp() between e.opens_at and e.closes_at or exists (
+                select 1 from attempt running where running.evaluation_id=e.id
+                  and running.state in ('IN_PROGRESS','EXTENDED','PAUSED','AWAITING_END')
+            )
+        ))
+        """;
     private final JdbcClient db;
     private final Classroom classrooms;
 
@@ -28,6 +36,7 @@ public class Evaluations {
         return db.sql("""
             select e.*, a.id as attempt_id, a.state as attempt_state, a.final_mark,
               e.published and e.stopped_at is null and now() between e.opens_at and e.closes_at as accepting,
+              %s as can_stop,
               now() > e.closes_at as expired,
               e.published
                 and exists (select 1 from membership m where m.class_id=e.class_id)
@@ -39,13 +48,13 @@ public class Evaluations {
                 ) as all_students_graded
             from evaluation e left join attempt a on a.evaluation_id=e.id and a.student_id=?
             where e.class_id=? and (e.published or ?) order by coalesce(e.stopped_at,e.closes_at) desc,e.id desc
-            """).params(who.id(),id,!who.role().equals("STUDENT")).query().listOfRows();
+            """.formatted(CAN_STOP)).params(who.id(),id,!who.role().equals("STUDENT")).query().listOfRows();
     }
 
     @PostMapping("/classes/{id}/evaluations")
     @Transactional
     Map<String, Long> save(@PathVariable long id, @RequestBody Map<String,Object> body, HttpServletRequest request) {
-        classrooms.access(id,user(request,"TEACHER"));
+        classrooms.lockOwned(id,user(request,"TEACHER"));
         return saveDraft(id,null,body);
     }
 
@@ -54,7 +63,7 @@ public class Evaluations {
         long teacher = user(request,"TEACHER").id();
         var result = db.sql("""
             select e.* from evaluation e join classroom c on c.id=e.class_id
-            where e.id=? and c.teacher_id=? and not e.published
+            where e.id=? and c.teacher_id=? and c.deleted_at is null and not e.published
             """).params(id,teacher).query().listOfRows().stream().findFirst().orElseThrow(() -> missing());
         result.put("criteria",db.sql("select label,description,points from criterion where evaluation_id=? order by id")
             .param(id).query().listOfRows());
@@ -64,11 +73,14 @@ public class Evaluations {
     @PatchMapping("/evaluations/{id}")
     @Transactional
     Map<String,Long> edit(@PathVariable long id,@RequestBody Map<String,Object> body,HttpServletRequest request) {
-        long teacher = user(request,"TEACHER").id();
+        var teacher = user(request,"TEACHER");
         long classroom = db.sql("""
             select e.class_id from evaluation e join classroom c on c.id=e.class_id
-            where e.id=? and c.teacher_id=? and not e.published for update of e
-            """).params(id,teacher).query(Long.class).optional().orElseThrow(() -> missing());
+            where e.id=? and c.teacher_id=? and c.deleted_at is null and not e.published
+            """).params(id,teacher.id()).query(Long.class).optional().orElseThrow(() -> missing());
+        classrooms.lockOwned(classroom,teacher);
+        db.sql("select id from evaluation where id=? and not published for update")
+            .param(id).query(Long.class).optional().orElseThrow(() -> missing());
         return saveDraft(classroom,id,body);
     }
 
@@ -118,11 +130,13 @@ public class Evaluations {
     }
 
     @PostMapping("/evaluations/{id}/publish")
+    @Transactional
     void publish(@PathVariable long id, HttpServletRequest request) {
         var teacher = user(request,"TEACHER");
-        if (db.sql("""
-            update evaluation e set published=true from classroom c where c.id=e.class_id and e.id=? and c.teacher_id=?
-            """).params(id,teacher.id()).update() == 0) throw missing();
+        long classroom = db.sql("select class_id from evaluation where id=?").param(id)
+            .query(Long.class).optional().orElseThrow(() -> missing());
+        classrooms.lockOwned(classroom,teacher);
+        db.sql("update evaluation set published=true where id=?").param(id).update();
     }
 
     private OffsetDateTime date(Map<String,Object> body, String field) {

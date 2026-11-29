@@ -67,7 +67,8 @@ public class ExamAudio {
         String key = db.sql("""
             select t.question_audio_key from turn t join attempt a on a.id=t.attempt_id
             join evaluation e on e.id=a.evaluation_id join membership m on m.class_id=e.class_id and m.student_id=a.student_id
-            where t.id=? and a.student_id=? and t.question_audio_key is not null
+            join classroom c on c.id=e.class_id
+            where t.id=? and a.student_id=? and c.deleted_at is null and t.question_audio_key is not null
             """).params(id,who.id()).query(String.class).optional().orElseThrow(() -> missing());
         return wav(read(key));
     }
@@ -78,7 +79,7 @@ public class ExamAudio {
         var turn = db.sql("""
             select t.answer_audio_key from turn t join attempt a on a.id=t.attempt_id
             join evaluation e on e.id=a.evaluation_id join classroom c on c.id=e.class_id
-            where t.id=:turn and (
+            where t.id=:turn and c.deleted_at is null and (
               (:teacher and c.teacher_id=:viewer and a.state in ('EVALUATED','FINALIZED','INTERRUPTED'))
               or (not :teacher and a.student_id=:viewer and exists (
                   select 1 from membership m where m.class_id=c.id and m.student_id=:viewer)))

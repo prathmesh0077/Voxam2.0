@@ -30,7 +30,7 @@ public class Review {
             select a.id,s.name,s.id as profile_id,s.avatar_id,s.photo_key as photo_version,a.state,a.reason,a.final_mark,a.incidents
             from attempt a join account s on s.id=a.student_id
               join evaluation e on e.id=a.evaluation_id join classroom c on c.id=e.class_id
-            where e.id=? and c.teacher_id=? order by a.id desc
+            where e.id=? and c.teacher_id=? and c.deleted_at is null order by a.id desc
             """).params(id,teacher.id()).query().listOfRows();
     }
 
@@ -122,7 +122,8 @@ public class Review {
         user(request,"ADMIN");
         return db.sql("""
             select a.id,s.name,s.id as profile_id,s.avatar_id,s.photo_key as photo_version,e.title from attempt a join account s on s.id=a.student_id
-            join evaluation e on e.id=a.evaluation_id where a.state='INTERRUPTED' and e.stopped_at is null order by a.id desc
+            join evaluation e on e.id=a.evaluation_id join classroom c on c.id=e.class_id
+            where a.state='INTERRUPTED' and e.stopped_at is null and c.deleted_at is null order by a.id desc
             """).query().listOfRows();
     }
 
@@ -136,7 +137,7 @@ public class Review {
                 select m.label,m.revision from attempt_source src join material m on m.id=src.material_id
                 where src.attempt_id=a.id and m.kind='PROJECT'
               ) project on true
-            where a.id=? and c.teacher_id=?
+            where a.id=? and c.teacher_id=? and c.deleted_at is null
             """).params(attempt,teacher).query().listOfRows().stream().findFirst().orElseThrow(() -> missing());
     }
 }

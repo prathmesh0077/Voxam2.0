@@ -76,14 +76,14 @@ public class Profile {
             where a.id=:id and a.photo_key is not null and (
                 a.id=:viewer or :admin or
                 exists (select 1 from classroom c join membership m on m.class_id=c.id
-                        where (c.teacher_id=a.id and m.student_id=:viewer)
-                           or (c.teacher_id=:viewer and m.student_id=a.id)) or
+                        where c.deleted_at is null and ((c.teacher_id=a.id and m.student_id=:viewer)
+                           or (c.teacher_id=:viewer and m.student_id=a.id))) or
                 exists (select 1 from attempt v join evaluation e on e.id=v.evaluation_id
                         join classroom c on c.id=e.class_id
-                        where v.student_id=a.id and c.teacher_id=:viewer) or
+                        where v.student_id=a.id and c.teacher_id=:viewer and c.deleted_at is null) or
                 exists (select 1 from mark_revision r join attempt v on v.id=r.attempt_id
                         join evaluation e on e.id=v.evaluation_id join classroom c on c.id=e.class_id
-                        where r.teacher_id=a.id and c.teacher_id=:viewer))
+                        where r.teacher_id=a.id and c.teacher_id=:viewer and c.deleted_at is null))
             """).param("id",id).param("viewer",viewer.id()).param("admin",viewer.role().equals("ADMIN"))
             .query(String.class).optional().orElseThrow(() -> missing());
         var file = new FileSystemResource(path(key));

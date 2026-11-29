@@ -293,6 +293,13 @@ class PilotIT {
         long stoppedEval = teacher.call("POST","/classes/"+classId+"/evaluations",settings,200).path("id").asLong();
         String evaluationPath = "/evaluations/"+stoppedEval;
         teacher.call("POST",evaluationPath+"/publish",null,200);
+        student.call("DELETE",classPath,null,403);
+        otherTeacher.call("DELETE",classPath,null,404);
+        teacher.call("DELETE",classPath,null,409);
+        for (long openEvaluation : List.of(eval,anotherEval,liveEval)) {
+            teacher.call("POST","/evaluations/"+openEvaluation+"/stop",null,200);
+        }
+        teacher.call("DELETE",classPath,null,409);
         String activeAttempt = prepare(second,stoppedEval,alternateProject);
         String setupAttempt = prepare(student,stoppedEval,firstProject);
         second.call("POST",activeAttempt+"/start",Map.of("consent",true,"fullscreen",true,"devices",true),200);
@@ -301,6 +308,13 @@ class PilotIT {
         second.call("POST",stopTurnPath+"/ready",null,200);
         second.call("POST",stopTurnPath+"/recording/start",null,200);
         second.wav(stopTurnPath+"/audio-parts/0",audio);
+        db.sql("update evaluation set closes_at=now()-interval '1 second' where id=?").param(stoppedEval).update();
+        teacher.call("DELETE",classPath,null,409);
+        var expiredWithLiveAttempt = java.util.stream.StreamSupport.stream(
+            teacher.call("GET",evaluations,null,200).spliterator(),false)
+            .filter(row -> row.path("id").asLong() == stoppedEval).findFirst().orElseThrow();
+        assertFalse(expiredWithLiveAttempt.path("accepting").asBoolean());
+        assertTrue(expiredWithLiveAttempt.path("can_stop").asBoolean());
         admin.call("POST",evaluationPath+"/stop",null,403);
         teacher.call("POST",evaluationPath+"/stop",null,200);
         teacher.call("POST",evaluationPath+"/stop",null,200);
@@ -310,6 +324,22 @@ class PilotIT {
         assertEquals("evaluation_stopped",stopped.path("reason").asText());
         assertEquals(1,teacher.call("GET",activeAttempt+"/review",null,200)
             .path("turns").get(0).path("audio_count").asInt());
+
+        settings.put("opensAt",Instant.now().plusSeconds(3600).toString());
+        settings.put("closesAt",Instant.now().plusSeconds(7200).toString());
+        long scheduled = teacher.call("POST",evaluations,settings,200).path("id").asLong();
+        teacher.call("POST","/evaluations/"+scheduled+"/publish",null,200);
+        teacher.call("DELETE",classPath,null,200);
+        for (var client : List.of(teacher,student,second)) {
+            assertEquals(0,client.call("GET","/classes",null,200).size());
+            client.call("GET",classPath,null,404);
+        }
+        student.call("POST","/classes/join",Map.of("code",room.path("code").asText()),404);
+        teacher.call("GET",evaluations,null,404);
+        teacher.call("POST","/evaluations/"+scheduled+"/publish",null,404);
+        teacher.call("GET",first+"/review",null,404);
+        student.call("GET",first,null,404);
+        assertEquals(1,student.call("GET","/projects",null,200).size());
     }
 
     private JsonNode waitFor(Client client,String path,Predicate<JsonNode> ready) throws Exception {

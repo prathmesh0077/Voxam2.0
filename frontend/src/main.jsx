@@ -58,10 +58,14 @@ export function Field({label, children, ...input}) {
   return <label className="field"><span>{label}</span>{children || <input {...input}/>}</label>
 }
 
-function Auth({onLogin, themeToggle}) {
+function Auth({onLogin, dark, toggleTheme}) {
   const [activate, setActivate] = useState(location.pathname === '/activate')
   const [message, setMessage] = useState('')
+  const themeLabel = dark ? 'Use light mode' : 'Use dark mode'
   return <div className="welcome">
+    <button type="button" className="welcome-theme-toggle" onClick={toggleTheme} aria-label={themeLabel} title={themeLabel}>
+      <span className="nerd-icon" aria-hidden="true">{dark ? '\uf185' : '\uf186'}</span>
+    </button>
     <div className="welcome-art">
       <Brand/>
       <div className="voice-decoration" aria-hidden="true">{[24,42,64,95,137,192,137,95,64,42,24].map((n,i) =>
@@ -70,7 +74,6 @@ function Auth({onLogin, themeToggle}) {
       <p>Oral examinations for your engineering classroom.</p>
     </div>
     <section className="welcome-form">
-      {themeToggle}
       <h2>{activate ? 'Activate your account' : 'Sign in to Voxam'}</h2>
       <p className="muted">{activate ? 'Use the code issued by your college administrator.' : 'Use your approved college email to continue.'}</p>
       <Notice>{message}</Notice>
@@ -164,15 +167,13 @@ function App() {
     document.documentElement.dataset.theme = theme
     localStorage.setItem('voxam-theme', theme)
   }, [dark])
-  const themeToggle = <button className="text-button" onClick={() => setDark(value => !value)}>
-    {dark ? 'Use light mode' : 'Use dark mode'}
-  </button>
+  const toggleTheme = () => setDark(value => !value)
   async function refresh() { setSession(await api('/session')) }
   useEffect(() => {refresh().catch(failure => setError(failure.message))},[])
   if (error) return <main className="page"><Notice error>{error}</Notice><button onClick={() => location.reload()}>Reload</button></main>
   if (!session) return <main className="page">Opening Voxam…</main>
   const {user} = session
-  if (!user) return <Auth onLogin={refresh} themeToggle={themeToggle}/>
+  if (!user) return <Auth onLogin={refresh} dark={dark} toggleTheme={toggleTheme}/>
   const [,route,id] = location.pathname.split('/')
   if (route === 'attempts' && user.role === 'STUDENT' && id) return <ExamRoom id={id}/>
   return <div className={collapsed ? 'app sidebar-collapsed' : 'app'}>
@@ -183,7 +184,7 @@ function App() {
       </button>
       <Brand/>
     </div>
-      <ProfileMenu user={user} dark={dark} toggleTheme={() => setDark(value => !value)} signOut={async () => {
+      <ProfileMenu user={user} dark={dark} toggleTheme={toggleTheme} signOut={async () => {
         await api('/auth/logout','POST')
         location.assign('/login')
       }}/>
