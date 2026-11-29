@@ -18,6 +18,22 @@ Open [Voxam on localhost](http://127.0.0.1:8080). The launcher initializes a pri
 
 Log in as admin to approve the teacher and student email addresses. Give each user their single-use code in person. They choose a password via **Activate account or reset password**. The teacher creates the class and gives the student the join code. Teachers can upload a PDF or PPTX under **Materials** and use it when scheduling an evaluation. Students add a ZIP or public GitHub repository in **My project**, then choose an uploaded project when they select **Start viva** for a project-based evaluation. The evaluation moves to **History** once every enrolled student has a final mark. Teachers can read the selected project’s extracted text under **Finalize marks**. To close an evaluation early, choose **Stop evaluation** in its three-dot menu. For a shorter rehearsal, choose a one-minute initial window.
 
+## Deploy on Railway
+
+Use one app service built from the repository root. The Dockerfile packages the React UI into the Spring Boot JAR. Add a PostgreSQL service named `Postgres` in the same Railway environment and attach a persistent volume at `/data` on the **app service** for uploads, audio and extracted text.
+
+Set these variables on the app service before its first deployment.
+
+```dotenv
+VOXAM_DB_URL=jdbc:postgresql://${{Postgres.PGHOST}}:${{Postgres.PGPORT}}/${{Postgres.PGDATABASE}}
+VOXAM_DB_USER=${{Postgres.PGUSER}}
+VOXAM_DB_PASSWORD=${{Postgres.PGPASSWORD}}
+```
+
+Set `VOXAM_ADMIN_EMAIL` to the first administrator’s email and `VOXAM_ADMIN_PASSWORD` to a unique password of at least 12 characters and at most 72 UTF-8 bytes. Remove the bootstrap password after the first successful login. For live exams, set `GROQ_API_KEY`, `GROQ_MODEL` and `SARVAM_API_KEY` as described below. For a rehearsal, set `VOXAM_FAKE_PROVIDERS=true`.
+
+Deploy the repository with these changes from GitHub or run `railway up` from the root with the CLI linked to the app service. In the app service’s **Networking** settings, generate a public domain and open its HTTPS URL. Check admin login and upload a small PDF or project ZIP before scheduling a viva. Extraction requires the runtime to permit bubblewrap’s isolated namespaces. The homepage health check verifies that the UI is served, while an upload verifies extraction.
+
 ## Live AI and speech
 
 Set `GROQ_API_KEY` and `SARVAM_API_KEY` in the Git-ignored `.env` file or the launching shell and omit `VOXAM_FAKE_PROVIDERS`. The launcher defaults to `openai/gpt-oss-20b` when a Groq key is present. To use another Groq chat model, set `GROQ_MODEL` to one with JSON-object response support and enough input context for the configured prompt budget. Sarvam models default to `saaras:v4` and `bulbul:v3`. Override them with `SARVAM_STT_MODEL` and `SARVAM_TTS_MODEL` as needed. Use synthetic material until the college approves provider processing and retention.

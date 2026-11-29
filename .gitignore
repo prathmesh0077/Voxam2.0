@@ -3,3 +3,7 @@ node_modules/
 dist/
 .voxam/
 .env
+.env.*
+.aws/
+.codex/
+.agents/

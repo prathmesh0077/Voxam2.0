@@ -1,6 +1,6 @@
 server:
   address: 127.0.0.1
-  port: ${VOXAM_PORT:8080}
+  port: ${VOXAM_PORT:${PORT:8080}}
   servlet:
     session:
       timeout: 60m

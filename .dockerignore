@@ -1,0 +1,14 @@
+**
+!Dockerfile
+!frontend/
+!frontend/package*.json
+!frontend/index.html
+!frontend/vite.config.js
+!frontend/public/
+!frontend/public/**
+!frontend/src/
+!frontend/src/**
+!backend/
+!backend/pom.xml
+!backend/src/
+!backend/src/**
