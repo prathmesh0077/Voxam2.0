@@ -1,5 +1,8 @@
 package dev.voxam.classes;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,10 +26,35 @@ public class Evaluations {
         """;
     private final JdbcClient db;
     private final Classroom classrooms;
+    private final ObjectMapper json;
 
-    public Evaluations(JdbcClient db, Classroom classrooms) {
+    public Evaluations(JdbcClient db, Classroom classrooms, ObjectMapper json) {
         this.db = db;
         this.classrooms = classrooms;
+        this.json = json;
+    }
+
+    @GetMapping("/rubric-presets")
+    JsonNode presets(HttpServletRequest request) throws JsonProcessingException {
+        var teacher = user(request,"TEACHER");
+        String presets = db.sql("""
+            select coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'criteria',criteria)
+              order by lower(name),id),'[]'::jsonb)::text from rubric_preset where teacher_id=?
+            """).param(teacher.id()).query(String.class).single();
+        return json.readTree(presets);
+    }
+
+    @PostMapping("/rubric-presets")
+    Map<String,Long> savePreset(@RequestBody Map<String,Object> body,HttpServletRequest request) throws JsonProcessingException {
+        var teacher = user(request,"TEACHER");
+        String name = field(body,"name",80);
+        var rubric = criteria(body.get("criteria"));
+        long id = db.sql("""
+            insert into rubric_preset(teacher_id,name,criteria) values (?,?,cast(? as jsonb))
+            on conflict do nothing returning id
+            """).params(teacher.id(),name,json.writeValueAsString(rubric)).query(Long.class).optional()
+            .orElseThrow(() -> conflict("You already have a rubric preset with this name."));
+        return Map.of("id",id);
     }
 
     @GetMapping("/classes/{id}/evaluations")
@@ -97,18 +125,7 @@ public class Evaluations {
         int difficulty = number(body,"difficulty",1,5);
         int cap = number(body,"capSeconds",initial,5400);
         Integer maxQuestions = body.get("maxQuestions") == null ? null : number(body,"maxQuestions",1,100);
-        if (!(body.get("criteria") instanceof List<?> entries) || entries.isEmpty() || entries.size() > 12) {
-            throw bad("Add between 1 and 12 rubric criteria.");
-        }
-        record Rule(String label, String description, int points) {}
-        List<Rule> rubric = new ArrayList<>();
-        for (Object item : entries) {
-            if (!(item instanceof Map<?,?> entry)) throw bad("Invalid rubric criterion.");
-            var values = new HashMap<String, Object>();
-            entry.forEach((key,value) -> values.put(String.valueOf(key), value));
-            rubric.add(new Rule(field(values,"label",100),field(values,"description",800),number(values,"points",1,100)));
-        }
-        if (rubric.stream().mapToInt(Rule::points).sum() != 100) throw bad("Rubric points must add up to 100.");
+        var rubric = criteria(body.get("criteria"));
         var statement = existing == null ? db.sql("""
             insert into evaluation(class_id,title,opens_at,closes_at,requires_project,syllabus_id,
               pass_mark,initial_seconds,cap_seconds,difficulty,difficulty_floor,max_questions)
@@ -128,6 +145,23 @@ public class Evaluations {
                 .params(evaluation,rule.label(),rule.description(),rule.points()).update();
         }
         return Map.of("id",evaluation);
+    }
+
+    record Rule(String label, String description, int points) {}
+
+    private List<Rule> criteria(Object input) {
+        if (!(input instanceof List<?> entries) || entries.isEmpty() || entries.size() > 12) {
+            throw bad("Add between 1 and 12 rubric criteria.");
+        }
+        List<Rule> rubric = new ArrayList<>();
+        for (Object item : entries) {
+            if (!(item instanceof Map<?,?> entry)) throw bad("Invalid rubric criterion.");
+            var values = new HashMap<String, Object>();
+            entry.forEach((key,value) -> values.put(String.valueOf(key), value));
+            rubric.add(new Rule(field(values,"label",100),field(values,"description",800),number(values,"points",1,100)));
+        }
+        if (rubric.stream().mapToInt(Rule::points).sum() != 100) throw bad("Rubric points must add up to 100.");
+        return rubric;
     }
 
     @PostMapping("/evaluations/{id}/publish")

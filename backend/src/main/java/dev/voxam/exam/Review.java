@@ -35,7 +35,7 @@ public class Review {
 
     private List<Map<String,Object>> workspaceAttempts(User viewer, boolean finalizedOnly) {
         return db.sql("""
-            select a.id,e.title,c.name as class_name,s.name as student_name,a.state,a.started_at,a.finalized_at,
+            select a.id,e.title,c.id as class_id,c.name as class_name,s.name as student_name,a.state,a.started_at,a.finalized_at,
               case when a.state='FINALIZED' then a.final_mark end as final_mark
             from attempt a join evaluation e on e.id=a.evaluation_id
               join classroom c on c.id=e.class_id join account s on s.id=a.student_id

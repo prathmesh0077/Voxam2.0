@@ -485,7 +485,7 @@ export function ExamRoom({id}) {
       </section>}
       <section className="panel interview-stage" aria-label="AI examiner">
         <div className="interview-agent" data-state={avatarState}>
-          <ExaminerAvatar state={avatarState} analyser={analyser} size={250}/>
+          <ExaminerAvatar state={avatarState} analyser={analyser}/>
           <p className="interview-state" role="status">{avatarState === 'listening' && <span className="listening-meter" aria-hidden="true"><i/><i/><i/></span>}{statusLabel}</p>
         </div>
         {turn?.question && <div className="interview-question">

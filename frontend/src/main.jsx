@@ -211,7 +211,7 @@ function App() {
         onSave={updated => setSession(previous => ({...previous,user:updated}))}/> :
         route === 'classes' && id ? <Classroom id={id} user={user}/> :
         route === 'projects' && student ? <Projects standalone/> :
-        route === 'results' || route === 'history' ? <WorkspaceAttempts kind={route} teacher={teacher}/> :
+        route === 'results' || route === 'history' ? <WorkspaceAttempts key={user.id+'-'+route} kind={route} user={user}/> :
         route === 'reviews' && teacher && id ? <Review id={id}
           backLabel={reviewReturn === 'results' ? 'Back to results' : 'Back to history'}
           back={() => location.assign('/'+reviewReturn)}/> : <Dashboard user={user}/>}

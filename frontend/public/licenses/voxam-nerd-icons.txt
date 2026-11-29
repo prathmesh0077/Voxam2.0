@@ -1,7 +1,7 @@
-Voxam bundles a three-glyph subset of JetBrainsMono Nerd Font Propo,
+Voxam bundles a six-glyph subset of JetBrainsMono Nerd Font Propo,
 from https://github.com/ryanoasis/nerd-fonts/tree/master/patched-fonts/JetBrainsMono.
 
-The gear, sun, and moon are Font Awesome glyphs included in Nerd Fonts.
+The gear, sun, moon, check, clock, and trash icons are Font Awesome glyphs included in Nerd Fonts.
 Font Awesome by Fonticons, Inc. (https://fontawesome.com/).
 Icon artwork is licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
 The packaged font was subsetted to remove unused glyphs.

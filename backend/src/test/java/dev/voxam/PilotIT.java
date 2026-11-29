@@ -82,6 +82,22 @@ class PilotIT {
         assertEquals(2,teacher.call("GET","/classes/"+classId+"/members",null,200).size());
         student.call("PATCH",classPath+"/color",Map.of("color",0),403);
         var otherTeacher = account(admin,"other-teacher","TEACHER");
+        var preset = Map.of("name","Project rubric","criteria",List.of(
+            Map.of("label","Design","description","Explain the main design decisions.","points",55),
+            Map.of("label","Testing","description","Describe appropriate tests.","points",45)));
+        assertEquals(0,teacher.call("GET","/rubric-presets",null,200).size());
+        student.call("GET","/rubric-presets",null,403);
+        student.call("POST","/rubric-presets",preset,403);
+        teacher.call("POST","/rubric-presets",Map.of("name","Invalid","criteria",List.of(
+            Map.of("label","Design","description","Explain the design.","points",55))),400);
+        long presetId = teacher.call("POST","/rubric-presets",preset,200).path("id").asLong();
+        teacher.call("POST","/rubric-presets",preset,409);
+        var savedPreset = teacher.call("GET","/rubric-presets",null,200).get(0);
+        assertEquals(presetId,savedPreset.path("id").asLong());
+        assertEquals("Testing",savedPreset.path("criteria").get(1).path("label").asText());
+        assertEquals(45,savedPreset.path("criteria").get(1).path("points").asInt());
+        assertEquals(0,otherTeacher.call("GET","/rubric-presets",null,200).size());
+        otherTeacher.call("POST","/rubric-presets",preset,200);
         otherTeacher.call("PATCH",classPath+"/color",Map.of("color",0),404);
         teacher.call("PATCH",classPath+"/color",Map.of("color",14),400);
         teacher.call("PATCH",classPath+"/color",Map.of("color",11),200);
@@ -374,6 +390,7 @@ class PilotIT {
         var studentHistory = student.call("GET","/history",null,200);
         assertEquals(1,studentHistory.size());
         assertEquals(first,"/attempts/"+studentHistory.get(0).path("id").asLong());
+        assertEquals(classId,studentHistory.get(0).path("class_id").asLong());
         assertFalse(studentHistory.get(0).path("started_at").asText().isBlank());
         var secondHistory = second.call("GET","/history",null,200);
         assertEquals(5,secondHistory.size());
@@ -381,6 +398,7 @@ class PilotIT {
         assertTrue(secondHistory.get(0).path("final_mark").isNull());
         var results = teacher.call("GET","/results",null,200);
         assertEquals(3,results.size());
+        assertEquals(classId,results.get(0).path("class_id").asLong());
         assertEquals("Software engineering",results.get(0).path("class_name").asText());
         assertEquals(18,student.call("GET","/results",null,200).get(0).path("final_mark").asInt());
         assertEquals(2,second.call("GET","/results",null,200).size());

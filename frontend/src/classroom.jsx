@@ -334,8 +334,25 @@ function localTime(days, value) {
   return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0,16)
 }
 
+const DEFAULT_CRITERIA = [
+  {label:'Understanding',description:'Explain the design and why the main components are needed.',points:50},
+  {label:'Application',description:'Apply the concepts to a concrete example, including trade-offs.',points:50},
+]
+
 function EvaluationForm({materials,run,draft}) {
-  const [count,setCount] = useState(draft.criteria?.length ?? 2)
+  const [rules,setRules] = useState(() => (draft.criteria ?? DEFAULT_CRITERIA).map((rule,key) => ({...rule,key})))
+  const nextKey = useRef(rules.length)
+  const [presetId,setPresetId] = useState('default')
+  const [savingPreset,setSavingPreset] = useState(false)
+  const [presetRevision,setPresetRevision] = useState(0)
+  const [presetMessage,setPresetMessage] = useState('')
+  const {data:presets,error:presetError} = useResource(() => api('/rubric-presets'),[presetRevision])
+  const selectedPreset = presetId === 'default' ? DEFAULT_CRITERIA : presets?.find(preset => String(preset.id) === presetId)?.criteria
+  const criteria = rules.map(({label,description,points}) => ({label,description,points:Number(points)}))
+  const total = criteria.reduce((sum,rule) => sum+rule.points,0)
+  function updateRule(key,field,value) {
+    setRules(current => current.map(rule => rule.key === key ? {...rule,[field]:value} : rule))
+  }
   return <section className="panel">
     <Form button="Save draft" run={fields => run({
       title: fields.get('title'), opensAt: new Date(fields.get('opens')).toISOString(),
@@ -344,8 +361,7 @@ function EvaluationForm({materials,run,draft}) {
       initialSeconds: Number(fields.get('initial')) * 60, capSeconds: Number(fields.get('cap')) * 60,
       maxQuestions: fields.get('maxQuestions') ? Number(fields.get('maxQuestions')) : null,
       difficulty: Number(fields.get('difficulty')), difficultyFloor: Number(fields.get('floor')),
-      criteria: Array.from({length:count}, (_,i) => ({label:fields.get('label'+i),
-        description:fields.get('descriptor'+i),points:Number(fields.get('points'+i))})),
+      criteria,
     })}>
       <Field label="Evaluation title" name="title" defaultValue={draft.title} required/>
       <div className="form-grid">
@@ -364,16 +380,49 @@ function EvaluationForm({materials,run,draft}) {
         <Difficulty initial={draft.difficulty}/>
         <Field label="Minimum difficulty (1–5)" name="floor" type="number" defaultValue={draft.difficulty_floor ?? 1} min={1} max={5} required/>
       </div>
-      <h3>Scoring rubric</h3><p className="muted">Criteria must add up to 100 points.</p>
-      {Array.from({length:count},(_,i) => <fieldset key={i}><legend>Criterion {i+1}</legend>
-        <div className="form-grid"><Field label="Name" name={'label'+i} defaultValue={draft.criteria?.[i]?.label ?? ['Understanding','Application'][i]} required/>
-          <Field label="Points" name={'points'+i} type="number" defaultValue={draft.criteria?.[i]?.points ?? (i < 2 ? 50 : undefined)} min={1} max={100} required/></div>
-        <Field label="What the answer should demonstrate"><textarea name={'descriptor'+i} rows={2}
-          defaultValue={draft.criteria?.[i]?.description ?? ['Explain the design and why the main components are needed.','Apply the concepts to a concrete example, including trade-offs.'][i]} required/></Field>
+      <h3>Scoring rubric</h3><p className="muted">Total points {total} / 100</p>
+      <div className="actions rubric-preset-actions">
+        <Field label="Rubric preset"><select value={presetId} onChange={event => setPresetId(event.target.value)}>
+          <option value="default">Default</option>
+          {presets?.length > 0 && <optgroup label="Saved presets">{presets.map(preset =>
+            <option key={preset.id} value={preset.id}>{preset.name}</option>)}</optgroup>}
+        </select></Field>
+        <button type="button" className="secondary" disabled={!selectedPreset} onClick={() => {
+          const replacement = selectedPreset.map(rule => ({...rule,key:nextKey.current++}))
+          setRules(replacement)
+          setPresetMessage('')
+        }}>Apply preset</button>
+        <button type="button" className="text-button" disabled={!rules.length} onClick={() => setSavingPreset(true)}>Save as preset</button>
+      </div>
+      <Notice>{presetMessage}</Notice><Notice error>{presetError}</Notice>
+      {rules.map((rule,i) => <fieldset className="rubric-criterion" key={rule.key}><legend>Criterion {i+1}</legend>
+        <button type="button" className="text-button class-delete rubric-remove" aria-label={'Delete criterion '+(i+1)}
+          title={'Delete criterion '+(i+1)} onClick={() => setRules(current => current.filter(item => item.key !== rule.key))}>
+          <span className="nerd-icon" aria-hidden="true">{'\uf1f8'}</span>
+        </button>
+        <div className="form-grid"><Field label="Name" name={'label'+i} value={rule.label}
+          onChange={event => updateRule(rule.key,'label',event.target.value)} maxLength={100} required/>
+          <Field label="Points" name={'points'+i} type="number" value={rule.points}
+            onChange={event => updateRule(rule.key,'points',event.target.value)} min={1} max={100} required/></div>
+        <Field label="What the answer should demonstrate"><textarea name={'descriptor'+i} rows={2} value={rule.description}
+          onChange={event => updateRule(rule.key,'description',event.target.value)} maxLength={800} required/></Field>
       </fieldset>)}
-      <div className="actions"><button type="button" className="text-button" disabled={count >= 12} onClick={() => setCount(count+1)}>Add criterion</button>
-        <button type="button" className="text-button" disabled={count <= 1} onClick={() => setCount(count-1)}>Remove last</button></div>
+      <div className="actions"><button type="button" className="text-button" disabled={rules.length >= 12} onClick={() => {
+        const rule = {key:nextKey.current++,label:'',description:'',points:''}
+        setRules(current => [...current,rule])
+      }}>Add criterion</button></div>
     </Form>
+    {savingPreset && <ClassroomDialog title="Save rubric preset" close={() => setSavingPreset(false)}>
+      <Form button="Save preset" run={async fields => {
+        const {id} = await api('/rubric-presets','POST',{name:fields.get('name'),criteria})
+        setPresetId(String(id))
+        setPresetRevision(value => value+1)
+        setPresetMessage('Rubric preset saved.')
+        setSavingPreset(false)
+      }}>
+        <Field label="Preset name" name="name" maxLength={80} required/>
+      </Form>
+    </ClassroomDialog>}
   </section>
 }
 
