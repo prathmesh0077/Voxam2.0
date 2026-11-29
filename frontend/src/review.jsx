@@ -20,7 +20,7 @@ export function Roster({id,user,notify}) {
         notify('New join code: '+code)
       })}>Rotate join code</button>}</div>
     <Notice error>{error}</Notice>
-    <ul className="plain-list">{data?.map(item => <li key={item.id}><span className="profile-identity"><Avatar profile={item} size="small"/>{item.name} · {item.email}</span>
+    <ul className="plain-list divided-list">{data?.map(item => <li key={item.id}><span className="profile-identity"><Avatar profile={item} size="small"/>{item.name} · {item.email}</span>
       {user.role === 'ADMIN' && <button className="text-button" onClick={() => action(() =>
         api(path+'/members/'+item.id,'DELETE'))}>Remove</button>}</li>)}</ul>
     {user.role === 'ADMIN' && <div className="form-grid">

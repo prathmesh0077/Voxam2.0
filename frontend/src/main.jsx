@@ -115,7 +115,7 @@ function Dashboard({user}) {
     <section className="panel due">
       <h2>Due soon</h2>
       {!classes && !error ? <LoadingState>Loading evaluations…</LoadingState> : next.length === 0 ? <p className="due-empty">No evaluations due in the next 7 days.</p> :
-        <ul className="plain-list">{next.map(item => <li key={item.id}><a href={'/classes/' + item.id}>{item.name}</a>
+        <ul className="plain-list divided-list">{next.map(item => <li key={item.id}><a href={'/classes/' + item.id}>{item.name}</a>
           <span>{date(item.next_due)}</span></li>)}</ul>}
     </section>
     <section className="panel classes-panel" aria-labelledby="classes-label">

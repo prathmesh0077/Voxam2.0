@@ -72,7 +72,7 @@ export function Classroom({id,user}) {
       <p><strong>{item.name}</strong> will be removed from your Classroom and your students’ Classroom. Its materials, evaluations, and grades will no longer be accessible through the class.</p>
       {activeEvaluations.length > 0 && <>
         <Notice error>Stop the following evaluations before deleting this class.</Notice>
-        <ul>{activeEvaluations.map(evaluation => <li key={evaluation.id}>{evaluation.title}</li>)}</ul>
+        <ul className="plain-list">{activeEvaluations.map(evaluation => <li key={evaluation.id}>{evaluation.title}</li>)}</ul>
       </>}
       <div className="class-delete-confirm">
         <Form button="Delete class" disabled={!evaluations.data || !!evaluations.error || activeEvaluations.length > 0}
@@ -308,7 +308,7 @@ function AttemptList({id,open}) {
     <h4>Student attempts{data && <> · <MotionNumber value={data.length}/></>}</h4>
     <Notice error>{error}</Notice>
     {data?.length === 0 && <p className="muted">No students have started setup.</p>}
-    <ul className="plain-list">{data?.map(item => <li key={item.id}>
+    <ul className="plain-list divided-list">{data?.map(item => <li key={item.id}>
       <div className="profile-identity"><Avatar profile={item} size="small"/><span>{item.name} <small className="muted">· {readable(item.state)}</small></span></div>
       {['EVALUATED','FINALIZED','INTERRUPTED','CLOSING'].includes(item.state)
         && <button className="text-button" onClick={() => open(item.id)}>Open review</button>}

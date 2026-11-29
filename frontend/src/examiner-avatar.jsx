@@ -34,7 +34,6 @@ export function ExaminerAvatar({state = 'idle', analyser}) {
     <div className="agent-shine"/>
     <div className="agent-eyes"><span/><span/></div>
     <div className="agent-mouth"/>
-    <div className="agent-wave"><i/><i/><i/><i/><i/></div>
   </div>
 }
 
