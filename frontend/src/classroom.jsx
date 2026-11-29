@@ -233,12 +233,12 @@ function ProjectPicker({evaluation,close,start}) {
     <Notice error>{error}</Notice>
     {evaluation.accepting ? <>
       <Form button="Continue to viva setup" disabled={project?.status !== 'READY'} run={() => start(project.id)}>
-        <Field label="Your uploaded projects"><select value={selected} onChange={event => setSelected(event.target.value)}>
+        <Field label="Your uploaded projects"><span className="project-select"><select value={selected} onChange={event => setSelected(event.target.value)}>
           <option value="">Choose a project</option>
           {data?.map(item => <option key={item.id} value={item.id}>
             {item.label}{item.revision ? ' ('+item.revision.slice(0,7)+')' : ''} · {date(item.created_at)} · {readable(item.status)}
           </option>)}
-        </select></Field>
+        </select></span></Field>
         <Notice error>{project?.error}</Notice>
         {selected && (!project || ['PENDING','PROCESSING'].includes(project.status)) && <Notice>Analyzing your project…</Notice>}
       </Form>
@@ -249,6 +249,7 @@ function ProjectPicker({evaluation,close,start}) {
 
 function Projects({notify}) {
   const [revision,setRevision] = useState(0)
+  const [deleting,setDeleting] = useState(null)
   const {data,error} = useResource(() => api('/projects'),[revision],2500)
   return <section aria-label="My project">
     <h2>My project</h2>
@@ -269,9 +270,26 @@ function Projects({notify}) {
     <div className="stack">{data?.map(project => <article className="panel" key={project.id}>
       <div className="section-title"><div><h3>{project.label}</h3>
         <p className="muted">{date(project.created_at)}{project.revision && ' · '+project.revision.slice(0,7)}</p>
-      </div><span className="chip">{readable(project.status)}</span></div>
+      </div><div className="actions project-actions">
+        <span className="chip">{readable(project.status)}</span>
+        <button type="button" className="text-button class-delete" aria-label={'Delete project '+project.label}
+          onClick={() => setDeleting(project)}>Delete</button>
+      </div></div>
       <Notice error>{project.error}</Notice>
     </article>)}</div>
+    {deleting && <ClassroomDialog title="Delete project?" close={() => setDeleting(null)}>
+      <p><strong>{deleting.label}</strong> will be removed from My project. Vivas that already use it will keep their submitted copy.</p>
+      <div className="class-delete-confirm">
+        <Form button="Delete project" run={async () => {
+          await api('/projects/'+deleting.id,'DELETE')
+          setDeleting(null)
+          setRevision(value => value + 1)
+          notify('Project removed.')
+        }}>
+          <button type="button" className="text-button" onClick={() => setDeleting(null)}>Cancel</button>
+        </Form>
+      </div>
+    </ClassroomDialog>}
   </section>
 }
 

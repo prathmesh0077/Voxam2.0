@@ -437,6 +437,9 @@ export function ExamRoom({id}) {
   if (!snap) return <main className="exam-page"><Notice error>{error}</Notice><p>Opening the exam room…</p><a href="/classes">Back to classes</a></main>
   const setup = snap.state === 'SETUP'
   const active = ACTIVE.includes(snap.state)
+  const rateLimited = snap.rate_limit_wait_ms != null
+  const retryWait = Math.max(0,snap.rate_limit_wait_ms - Math.max(0,time - snap.received))
+  const retryNotice = retryWait > 0 ? 'The examiner will retry automatically in '+clock(retryWait)+'.' : 'Retrying the examiner…'
   return <main className="exam-page">
     {(setup || !active) && <a className="back" href="/classes">Back to classes</a>}
     <header className="section-title"><div><p className="eyebrow">Voxam exam room</p><h1>{snap.title}</h1></div>
@@ -470,7 +473,7 @@ export function ExamRoom({id}) {
       </section>}
       <section className="panel interview-stage" aria-label="AI examiner">
         <div className="interview-agent" data-state={avatarState}>
-          <div className="interview-avatar"><ExaminerAvatar state={avatarState} analyser={analyser} size={250}/></div>
+          <ExaminerAvatar state={avatarState} analyser={analyser} size={250}/>
           <p className="interview-state" role="status">{avatarState === 'listening' && <span className="listening-meter" aria-hidden="true"><i/><i/><i/></span>}{statusLabel}</p>
         </div>
         {turn?.question && <div className="interview-question">
@@ -481,6 +484,7 @@ export function ExamRoom({id}) {
           <button className="secondary" disabled={busy} onClick={() => task(async () => {
             await api(path+'/retry','POST'); refresh()
           })}>Retry examiner</button></>}
+        {rateLimited && <Notice>{retryNotice} The exam timer is paused.</Notice>}
         {audioBlocked && <div className="actions">
           <button onClick={() => play(turn)}>Play question</button>
           <button onClick={() => ready(turn.id)}>Read question instead</button>
@@ -526,6 +530,7 @@ export function ExamRoom({id}) {
       {snap.state === 'CLOSING' && snap.stalled && <button className="secondary" onClick={() => task(async () => {
         await api(path+'/retry','POST');refresh()
       })}>Retry processing</button>}
+      {snap.state === 'CLOSING' && rateLimited && <Notice>{retryNotice}</Notice>}
     </section>}
   </main>
 }

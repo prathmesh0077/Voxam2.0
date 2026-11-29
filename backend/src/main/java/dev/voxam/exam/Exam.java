@@ -57,6 +57,7 @@ public class Exam {
                 long project = number(body,"projectId",1,Integer.MAX_VALUE);
                 sources.add(db.sql("""
                     select id from material where id=? and owner_id=? and kind='PROJECT' and status='READY'
+                      and deleted_at is null for share
                     """).params(project,student.id()).query(Long.class).optional()
                     .orElseThrow(() -> conflict("Choose one of your projects that has finished analysis.")));
             }
@@ -577,6 +578,10 @@ public class Exam {
         result.put("running",attempt.get("clock_at") != null);
         var turn = latest(attempt);
         long time = now();
+        if ((LIVE.contains(attempt.get("state")) || "CLOSING".equals(attempt.get("state")))
+            && attempt.get("rate_limit_until") instanceof Long retryAt) {
+            result.put("rate_limit_wait_ms",Math.max(0,retryAt-time));
+        }
         long limit = elapsed(attempt,time) >= deadline(attempt) ? answerDeadline(attempt,turn,time) : deadline(attempt);
         result.put("remaining_ms",Math.max(0,limit-elapsed(attempt,time)));
         result.put("hard_remaining_ms",Math.max(0,hardDeadline(attempt)-elapsed(attempt,time)));

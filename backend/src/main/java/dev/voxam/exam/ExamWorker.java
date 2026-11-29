@@ -44,9 +44,10 @@ class ExamWorker {
             join criterion c on c.id=t.criterion_id
             where a.state in ('IN_PROGRESS','EXTENDED','CLOSING') and not a.stalled
               and (a.retry_at is null or a.retry_at<=?)
+              and (a.rate_limit_until is null or a.rate_limit_until<=?)
               and t.status in ('QUESTION','TTS','TRANSLATE','TRANSCRIBE','GRADE','SCORED')
             order by a.id limit 1
-            """).param(Exam.now()).query().listOfRows().stream().findFirst();
+            """).params(Exam.now(),Exam.now()).query().listOfRows().stream().findFirst();
         if (candidate.isEmpty()) {
             liveTranscript();
             return;
@@ -70,7 +71,7 @@ class ExamWorker {
                 var latest = exam.latest(row);
                 if (!Objects.equals(latest.get("id"),id) || !Objects.equals(latest.get("status"),stage)) return;
                 publish.run();
-                db.sql("update attempt set retry_at=null,stalled=false where id=?").param(attempt).update();
+                db.sql("update attempt set retry_at=null,rate_limit_until=null,stalled=false where id=?").param(attempt).update();
                 if (stage.equals("GRADE") || stage.equals("SCORED")) {
                     if (Set.of("IN_PROGRESS","EXTENDED","CLOSING").contains(row.get("state"))) exam.advance(row);
                 }
@@ -79,11 +80,15 @@ class ExamWorker {
             LOG.warn("exam_work_failed attempt={} turn={} stage={} type={}",attempt,id,stage,e.getClass().getSimpleName());
             tx.executeWithoutResult(status -> {
                 var row = exam.locked(attempt);
-                if (!Objects.equals(exam.latest(row).get("status"),stage)) return;
-                if (stage.equals("TTS")) {
+                var latest = exam.latest(row);
+                if (!Objects.equals(latest.get("id"),id) || !Objects.equals(latest.get("status"),stage)) return;
+                if (e instanceof LanguageModel.RateLimited limit) {
+                    db.sql("update attempt set rate_limit_until=?,retry_at=null,stalled=false where id=?")
+                        .params(Exam.now()+limit.retryAfterMillis(),attempt).update();
+                } else if (stage.equals("TTS")) {
                     db.sql("update turn set status='READY',audio_fallback=true where id=?").param(id).update();
                 } else if (row.get("retry_at") == null) {
-                    db.sql("update attempt set retry_at=? where id=?").params(Exam.now()+2500,attempt).update();
+                    db.sql("update attempt set retry_at=?,rate_limit_until=null where id=?").params(Exam.now()+2500,attempt).update();
                 } else {
                     db.sql("update attempt set stalled=true where id=?").param(attempt).update();
                 }
@@ -93,17 +98,17 @@ class ExamWorker {
 
     private Runnable question(long attempt,long id,Map<String,Object> turn) throws IOException {
         String criterion = criterion(turn);
-        String context = context(attempt,criterion);
+        String context = context(attempt,criterion,6000);
         var past = db.sql("""
             select question,answer_text,transcript from turn where attempt_id=? and status='SCORED'
-            order by position desc limit 4
+            order by position desc limit 2
             """).param(attempt).query().listOfRows().reversed();
         var history = new StringBuilder();
         for (var previous : past) {
             boolean clarify = Boolean.TRUE.equals(turn.get("live_interview")) && Exam.clarificationRequested(previous);
-            history.append("\nQuestion: ").append(prefix(Objects.toString(previous.get("question"),""),600))
+            history.append("\nQuestion: ").append(prefix(Objects.toString(previous.get("question"),""),400))
                 .append(clarify ? "\nClarification requested: " : "\nAnswer: ")
-                .append(prefix(Objects.toString(previous.get("answer_text"),Objects.toString(previous.get("transcript"),"")),700));
+                .append(prefix(Objects.toString(previous.get("answer_text"),Objects.toString(previous.get("transcript"),"")),500));
         }
         String question = llm.question(context,criterion,history.toString(),(Integer)turn.get("difficulty"),
             (String)turn.get("language"));
@@ -248,7 +253,7 @@ class ExamWorker {
             : transcript.isBlank()
             ? new LanguageModel.Award(0,"No intelligible answer was transcribed.",true)
             : llm.grade(criterion,(Integer)turn.get("max_points"),(String)turn.get("question"),
-                prefix(transcript,7500),context(attempt,criterion));
+                prefix(transcript,7500),context(attempt,criterion,7500));
         return () -> {
             db.sql("insert into evidence(turn_id,points,justification) values (?,?,?) on conflict do nothing")
                 .params(id,award.points(),award.justification()).update();
@@ -256,14 +261,14 @@ class ExamWorker {
         };
     }
 
-    private String context(long attempt,String topic) throws IOException {
+    private String context(long attempt,String topic,int budget) throws IOException {
         var sources = db.sql("""
             select m.* from attempt_source s join material m on m.id=s.material_id where s.attempt_id=? order by m.kind
             """).param(attempt).query().listOfRows();
         StringBuilder context = new StringBuilder();
         for (var source : sources) {
             context.append(source.get("kind")).append(' ').append(source.get("id")).append('\n')
-                .append(materials.context(source,9000/sources.size(),topic)).append("\n\n");
+                .append(materials.context(source,budget/sources.size(),topic)).append("\n\n");
         }
         return context.toString();
     }

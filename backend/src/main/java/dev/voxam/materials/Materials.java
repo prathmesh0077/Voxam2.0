@@ -73,8 +73,17 @@ public class Materials {
         var student = user(request, "STUDENT");
         return db.sql("""
             select id,label,revision,status,error,created_at from material
-            where owner_id=? and kind='PROJECT' order by id desc
+            where owner_id=? and kind='PROJECT' and deleted_at is null order by id desc
             """).param(student.id()).query().listOfRows();
+    }
+
+    @DeleteMapping("/projects/{id}")
+    void deleteProject(@PathVariable long id, HttpServletRequest request) {
+        var student = user(request, "STUDENT");
+        if (db.sql("""
+            update material set deleted_at=coalesce(deleted_at,now())
+            where id=? and owner_id=? and kind='PROJECT'
+            """).params(id,student.id()).update() == 0) throw missing();
     }
 
     @PostMapping("/classes/{id}/submissions")
@@ -146,7 +155,7 @@ public class Materials {
     void processNext() {
         var work = db.sql("""
             update material set status='PROCESSING' where id=(
-              select id from material where status='PENDING' order by id limit 1 for update skip locked)
+              select id from material where status='PENDING' and deleted_at is null order by id limit 1 for update skip locked)
             returning id,kind,label,storage_key,github_repo,revision
             """).query().listOfRows().stream().findFirst();
         if (work.isEmpty()) return;

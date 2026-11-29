@@ -6,4 +6,14 @@ public interface LanguageModel {
     Award grade(String criterion, int maxPoints, String question, String transcript, String context);
 
     record Award(int points, String justification, boolean uncertain) {}
+
+    final class RateLimited extends RuntimeException {
+        private final long retryAfterMillis;
+
+        public RateLimited(long retryAfterMillis) {
+            this.retryAfterMillis = retryAfterMillis;
+        }
+
+        public long retryAfterMillis() { return retryAfterMillis; }
+    }
 }

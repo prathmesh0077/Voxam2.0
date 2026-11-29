@@ -2,6 +2,7 @@ package dev.voxam;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.voxam.providers.LanguageModel;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -10,6 +11,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -29,6 +31,8 @@ import java.nio.file.Files;
 import java.io.IOException;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -39,6 +43,7 @@ class PilotIT {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired JdbcClient db;
+    @MockitoSpyBean LanguageModel languageModel;
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) throws IOException {
@@ -251,15 +256,23 @@ class PilotIT {
         long liveEval = teacher.call("POST","/classes/"+classId+"/evaluations",settings,200).path("id").asLong();
         teacher.call("POST","/evaluations/"+liveEval+"/publish",null,200);
         String interview = prepare(second,liveEval,secondProject);
+        doThrow(new LanguageModel.RateLimited(2500)).doCallRealMethod().when(languageModel)
+            .question(anyString(),anyString(),anyString(),anyInt(),anyString());
         var live = second.call("POST",interview+"/start",Map.of(
             "consent",true,"fullscreen",true,"voice",true,"devices",true,"liveInterview",true),200);
         assertTrue(live.path("live_interview").asBoolean());
+        var backingOff = waitFor(second,interview,body -> body.path("rate_limit_wait_ms").asLong() > 0);
+        assertFalse(backingOff.path("stalled").asBoolean());
+        assertFalse(backingOff.path("running").asBoolean());
+        second.call("POST",interview+"/retry",null,200);
+        assertTrue(second.call("GET",interview,null,200).path("rate_limit_wait_ms").asLong() > 0);
         second.call("POST",interview+"/end",Map.of("action","submit"),409);
         long priorTurn = 0;
         for (int position=1;position<=2;position++) {
             int expected = position;
             var view = waitFor(second,interview,body -> "READY".equals(body.path("turn").path("status").asText())
                 && body.path("turn").path("position").asInt()==expected);
+            assertFalse(view.has("rate_limit_wait_ms"));
             long question = view.path("turn").path("id").asLong();
             assertNotEquals(priorTurn,question);
             priorTurn = question;
@@ -300,6 +313,14 @@ class PilotIT {
             teacher.call("POST","/evaluations/"+openEvaluation+"/stop",null,200);
         }
         teacher.call("DELETE",classPath,null,409);
+        student.call("DELETE","/projects/"+secondProject,null,404);
+        teacher.call("DELETE","/projects/"+secondProject,null,403);
+        second.call("DELETE","/projects/"+secondProject,null,200);
+        assertEquals(alternateProject,second.call("GET","/projects",null,200).get(0).path("id").asLong());
+        assertEquals(1,second.call("GET","/projects",null,200).size());
+        assertTrue(teacher.call("GET",other+"/review/project",null,200).path("text").asText()
+            .contains("The service validates data"));
+        second.call("POST",evaluationPath+"/attempts",Map.of("projectId",secondProject),409);
         String activeAttempt = prepare(second,stoppedEval,alternateProject);
         String setupAttempt = prepare(student,stoppedEval,firstProject);
         second.call("POST",activeAttempt+"/start",Map.of("consent",true,"fullscreen",true,"devices",true),200);

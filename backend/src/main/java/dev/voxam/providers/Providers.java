@@ -7,10 +7,12 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.*;
 import org.springframework.core.io.ByteArrayResource;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
 
 import java.net.http.HttpClient;
 import java.time.Duration;
@@ -163,8 +165,26 @@ class Providers {
             return json.readTree(result.path("choices").path(0).path("message").path("content").asText());
         } catch (Exception e) {
             failure("groq","chat",start,e);
+            if (e instanceof RestClientResponseException response && response.getStatusCode().value() == 429) {
+                var headers = response.getResponseHeaders();
+                throw new LanguageModel.RateLimited(retryAfterMillis(headers == null ? null : headers.getFirst(HttpHeaders.RETRY_AFTER)));
+            }
             throw new ProviderFailure();
         }
+    }
+
+    static long retryAfterMillis(String header) {
+        if (header != null) {
+            try {
+                double seconds = Double.parseDouble(header);
+                if (Double.isFinite(seconds) && seconds >= 0) {
+                    return (long)Math.ceil(Math.clamp(seconds,1,86_400)*1000);
+                }
+            } catch (NumberFormatException ignored) {
+                // Groq specifies the delay in seconds.
+            }
+        }
+        return 15_000;
     }
 
     private static String required(JsonNode result, String field, int limit) {
