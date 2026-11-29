@@ -2,6 +2,11 @@ package dev.voxam;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.Resource;
+import org.springframework.http.CacheControl;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -14,8 +19,12 @@ public class Voxam {
         SpringApplication.run(Voxam.class, args);
     }
 
-    @GetMapping({"/login", "/activate", "/classes", "/classes/{id}", "/attempts/{id}", "/admin", "/account"})
-    public String application() {
-        return "forward:/index.html";
+    @GetMapping({"/", "/index.html", "/login", "/activate", "/classes", "/classes/{id}", "/attempts/{id}", "/admin", "/account"})
+    public ResponseEntity<Resource> application() {
+        // The HTML points to assets whose names change with each build.
+        return ResponseEntity.ok()
+            .cacheControl(CacheControl.noStore())
+            .contentType(MediaType.TEXT_HTML)
+            .body(new ClassPathResource("static/index.html"));
     }
 }
