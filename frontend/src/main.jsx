@@ -8,6 +8,7 @@ import {api, date} from './api'
 import {Classroom} from './classroom'
 import {ExamRoom} from './exam-room'
 import {Admin} from './review'
+import {AccountSettings, Avatar, ProfileMenu} from './profile'
 
 export function useResource(load, keys, interval) {
   const [state, setState] = useState({})
@@ -55,7 +56,7 @@ export function Field({label, children, ...input}) {
   return <label className="field"><span>{label}</span>{children || <input {...input}/>}</label>
 }
 
-function Auth({onLogin}) {
+function Auth({onLogin, themeToggle}) {
   const [activate, setActivate] = useState(location.pathname === '/activate')
   const [message, setMessage] = useState('')
   return <div className="welcome">
@@ -67,6 +68,7 @@ function Auth({onLogin}) {
       <p>Oral examinations for your engineering classroom.</p>
     </div>
     <section className="welcome-form">
+      {themeToggle}
       <h2>{activate ? 'Activate your account' : 'Sign in to Voxam'}</h2>
       <p className="muted">{activate ? 'Use the code issued by your college administrator.' : 'Use your approved college email to continue.'}</p>
       <Notice>{message}</Notice>
@@ -133,7 +135,7 @@ function Dashboard({user}) {
       <div className="class-grid">{classes?.map(item => <a key={item.id} href={'/classes/' + item.id} className={'class-card color-' + item.color}>
         <div className="class-banner"><span className="banner-print" aria-hidden="true"/><span className="class-section">{item.section}</span>
           <h3>{item.name}</h3></div>
-        <div className="class-meta"><span className="avatar" aria-hidden="true">{item.teacher.slice(0,1)}</span>
+        <div className="class-meta"><Avatar profile={{...item,name:item.teacher}}/>
           <div><span>{item.teacher}</span><small>{item.next_due ? 'Next due ' + date(item.next_due) : 'No upcoming evaluation'}</small></div></div>
       </a>)}</div>
     </section>
@@ -143,28 +145,38 @@ function Dashboard({user}) {
 function App() {
   const [session, setSession] = useState()
   const [error, setError] = useState('')
+  const [dark, setDark] = useState(() => localStorage.getItem('voxam-theme') === 'dark')
+  useEffect(() => {
+    const theme = dark ? 'dark' : 'light'
+    document.documentElement.dataset.theme = theme
+    localStorage.setItem('voxam-theme', theme)
+  }, [dark])
+  const themeToggle = <button className="text-button" onClick={() => setDark(value => !value)}>
+    {dark ? 'Use light mode' : 'Use dark mode'}
+  </button>
   async function refresh() { setSession(await api('/session')) }
   useEffect(() => {refresh().catch(failure => setError(failure.message))},[])
   if (error) return <main className="page"><Notice error>{error}</Notice><button onClick={() => location.reload()}>Reload</button></main>
   if (!session) return <main className="page">Opening Voxam…</main>
   const {user} = session
-  if (!user) return <Auth onLogin={refresh}/>
+  if (!user) return <Auth onLogin={refresh} themeToggle={themeToggle}/>
   const [,route,id] = location.pathname.split('/')
   if (route === 'attempts' && user.role === 'STUDENT' && id) return <ExamRoom id={id}/>
   return <div className="app">
-    <header className="app-bar"><Brand/><div className="account">
-      <div className="identity"><span>{user.name}</span><small>{user.role.toLowerCase()}</small></div>
-      <button className="secondary" onClick={async () => {
-        try {await api('/auth/logout','POST'); location.assign('/')}
-        catch (failure) {setError(failure.message)}
-      }}>Sign out</button>
-    </div></header>
+    <header className="app-bar"><Brand/>
+      <ProfileMenu user={user} dark={dark} toggleTheme={() => setDark(value => !value)} signOut={async () => {
+        await api('/auth/logout','POST')
+        location.assign('/login')
+      }}/>
+    </header>
     <nav className="nav" aria-label="Main navigation">
-      <a href="/classes" aria-current={route !== 'admin' ? 'page' : undefined}><span aria-hidden="true">▦</span>Classes</a>
+      <a href="/classes" aria-current={!['admin','account'].includes(route) ? 'page' : undefined}><span aria-hidden="true">▦</span>Classes</a>
       {user.role === 'ADMIN' && <a href="/admin" aria-current={route === 'admin' ? 'page' : undefined}><span aria-hidden="true">⚙</span>Admin</a>}
     </nav>
     <main className="page">
-      {route === 'admin' && user.role === 'ADMIN' ? <Admin/> :
+      {route === 'account' && user.role !== 'ADMIN' ? <AccountSettings user={user}
+        onSave={updated => setSession(previous => ({...previous,user:updated}))}/> :
+        route === 'admin' && user.role === 'ADMIN' ? <Admin/> :
         route === 'classes' && id ? <Classroom id={id} user={user}/> : <Dashboard user={user}/>}
     </main>
   </div>

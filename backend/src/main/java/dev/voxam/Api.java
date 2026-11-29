@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Map;
 
 public final class Api {
-    public record User(long id, String email, String name, String role) {}
+    public record User(long id, String email, String name, String role, String avatarId, String photoVersion) {}
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private Api() {}

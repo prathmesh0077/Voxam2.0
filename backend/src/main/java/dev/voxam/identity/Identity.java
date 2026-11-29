@@ -53,7 +53,7 @@ public class Identity implements WebMvcConfigurer {
                 response.setHeader("Cache-Control", "no-store");
                 var session = request.getSession(false);
                 if (session != null && session.getAttribute("account") instanceof Long account) {
-                    db.sql("select id,email,name,role from account where id=? and auth_version=? and active and password_hash is not null")
+                    db.sql("select id,email,name,role,avatar_id,photo_key as photo_version from account where id=? and auth_version=? and active and password_hash is not null")
                         .params(account, session.getAttribute("auth_version")).query(User.class).optional().ifPresent(value -> request.setAttribute("voxam.user", value));
                 }
                 if (!Set.of("GET", "HEAD", "OPTIONS").contains(request.getMethod())) {
@@ -122,7 +122,7 @@ public class Identity implements WebMvcConfigurer {
     @GetMapping("/admin/accounts")
     List<Map<String, Object>> accounts(HttpServletRequest request) {
         user(request, "ADMIN");
-        return db.sql("select id,email,name,role,active,password_hash is not null as activated from account order by name")
+        return db.sql("select id,email,name,role,avatar_id,photo_key as photo_version,active,password_hash is not null as activated from account order by name")
             .query().listOfRows();
     }
 

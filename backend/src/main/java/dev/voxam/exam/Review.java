@@ -23,7 +23,7 @@ public class Review {
     List<Map<String,Object>> list(@PathVariable long id,HttpServletRequest request) {
         var teacher = user(request,"TEACHER");
         return db.sql("""
-            select a.id,s.name,a.state,a.reason,a.final_mark,a.incidents
+            select a.id,s.name,s.id as profile_id,s.avatar_id,s.photo_key as photo_version,a.state,a.reason,a.final_mark,a.incidents
             from attempt a join account s on s.id=a.student_id
               join evaluation e on e.id=a.evaluation_id join classroom c on c.id=e.class_id
             where e.id=? and c.teacher_id=? order by a.id desc
@@ -48,7 +48,7 @@ public class Review {
         result.put("events",db.sql("select kind,occurred_at from exam_event where attempt_id=? order by occurred_at")
             .param(id).query().listOfRows());
         result.put("revisions",db.sql("""
-            select before_mark,after_mark,reason,r.created_at,a.name from mark_revision r join account a on a.id=r.teacher_id
+            select before_mark,after_mark,reason,r.created_at,a.name,a.id as profile_id,a.avatar_id,a.photo_key as photo_version from mark_revision r join account a on a.id=r.teacher_id
             where r.attempt_id=? order by r.id
             """).param(id).query().listOfRows());
         return result;
@@ -97,14 +97,14 @@ public class Review {
     List<Map<String,Object>> interrupted(HttpServletRequest request) {
         user(request,"ADMIN");
         return db.sql("""
-            select a.id,s.name,e.title from attempt a join account s on s.id=a.student_id
+            select a.id,s.name,s.id as profile_id,s.avatar_id,s.photo_key as photo_version,e.title from attempt a join account s on s.id=a.student_id
             join evaluation e on e.id=a.evaluation_id where a.state='INTERRUPTED' order by a.id desc
             """).query().listOfRows();
     }
 
     private Map<String,Object> authorized(long attempt,long teacher) {
         return db.sql("""
-            select a.id,a.state,a.reason,a.version,a.final_mark,a.incidents,s.name,e.title
+            select a.id,a.state,a.reason,a.version,a.final_mark,a.incidents,s.name,s.id as profile_id,s.avatar_id,s.photo_key as photo_version,e.title
             from attempt a join account s on s.id=a.student_id join evaluation e on e.id=a.evaluation_id
               join classroom c on c.id=e.class_id where a.id=? and c.teacher_id=?
             """).params(attempt,teacher).query().listOfRows().stream().findFirst().orElseThrow(() -> missing());

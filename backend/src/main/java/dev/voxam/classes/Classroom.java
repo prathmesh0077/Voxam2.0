@@ -20,7 +20,7 @@ public class Classroom {
     List<Map<String, Object>> classes(HttpServletRequest request) {
         User who = user(request);
         return db.sql("""
-            select c.id,c.name,c.section,c.color,a.name as teacher,
+            select c.id,c.name,c.section,c.color,a.name as teacher, c.teacher_id, a.avatar_id, a.photo_key as photo_version,
               (select min(e.closes_at) from evaluation e where e.class_id=c.id and e.published
                and e.closes_at>now() and not exists
                  (select 1 from attempt v where v.student_id=:user and v.evaluation_id=e.id and v.state in ('EVALUATED','FINALIZED'))) as next_due
@@ -38,7 +38,7 @@ public class Classroom {
 
     public Map<String, Object> access(long id, User who) {
         return db.sql("""
-            select c.id,c.name,c.section,c.color,a.name as teacher,c.teacher_id
+            select c.id,c.name,c.section,c.color,a.name as teacher,c.teacher_id,a.avatar_id,a.photo_key as photo_version
             from classroom c join account a on a.id=c.teacher_id where c.id=?
               and (? or c.teacher_id=? or exists
                    (select 1 from membership where class_id=c.id and student_id=?))
@@ -77,7 +77,7 @@ public class Classroom {
     List<Map<String, Object>> members(@PathVariable long id, HttpServletRequest request) {
         access(id,user(request,"TEACHER","ADMIN"));
         return db.sql("""
-            select a.id,a.email,a.name from membership m join account a on a.id=m.student_id where m.class_id=? order by a.name
+            select a.id,a.email,a.name,a.avatar_id,a.photo_key as photo_version from membership m join account a on a.id=m.student_id where m.class_id=? order by a.name
             """).param(id).query().listOfRows();
     }
 

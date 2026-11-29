@@ -72,6 +72,39 @@ class PilotIT {
         student.call("POST","/classes/join",Map.of("code",room.path("code").asText()),200);
         assertEquals(2,teacher.call("GET","/classes/"+classId+"/members",null,200).size());
 
+        assertEquals("fern",teacher.profile("illustration","fern",null,200).path("avatarId").asText());
+        assertEquals("fern",student.call("GET","/classes",null,200).get(0).path("avatar_id").asText());
+        teacher.profile("illustration","unknown",null,400);
+        var unsupported = new MockMultipartFile("photo","forged.png","image/png","not an image".getBytes());
+        teacher.profile("photo",null,unsupported,400);
+        assertEquals("fern",teacher.call("GET","/session",null,200).path("user").path("avatarId").asText());
+
+        byte[] webp = java.util.Base64.getDecoder().decode("UklGRjwAAABXRUJQVlA4IDAAAADQAQCdASoQAAgAAUAmJaACdLoB+AADsAD+8ut//NgVzXPv9//S4P0uD9Lg/9KQAAA=");
+        var upload = new MockMultipartFile("photo","profile.webp","image/webp",webp);
+        var profile = student.profile("photo",null,upload,200);
+        long studentId = profile.path("id").asLong();
+        assertFalse(profile.path("photoVersion").asText().isBlank());
+        assertEquals(profile.path("photoVersion").asText(),
+            student.call("GET","/session",null,200).path("user").path("photoVersion").asText());
+
+        String photoRoute = "/api/profiles/"+studentId+"/photo";
+        var photoResult = mvc.perform(request(org.springframework.http.HttpMethod.GET,photoRoute).session(teacher.session))
+            .andExpect(status().isOk()).andReturn().getResponse();
+        assertEquals("image/png",photoResult.getContentType());
+        var image = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(photoResult.getContentAsByteArray()));
+        assertEquals(256,image.getWidth());
+        assertEquals(256,image.getHeight());
+        mvc.perform(request(org.springframework.http.HttpMethod.GET,photoRoute).session(second.session))
+            .andExpect(status().isNotFound());
+        mvc.perform(request(org.springframework.http.HttpMethod.GET,photoRoute))
+            .andExpect(status().isUnauthorized());
+
+        var removed = student.profile("initial",null,null,200);
+        assertTrue(removed.path("photoVersion").isNull());
+        assertTrue(removed.path("avatarId").isNull());
+        mvc.perform(request(org.springframework.http.HttpMethod.GET,photoRoute).session(teacher.session))
+            .andExpect(status().isNotFound());
+
         byte[] slides = zip("ppt/slides/slide1.xml",
             "<p:sld xmlns:p=\"urn:p\" xmlns:a=\"urn:a\"><a:t>Architecture and data validation</a:t></p:sld>");
         long syllabus = teacher.upload("/classes/"+classId+"/materials","syllabus.pptx",slides);
@@ -192,6 +225,17 @@ class PilotIT {
             session();
             call("POST","/auth/login",Map.of("email",email,"password",password),200);
             session();
+        }
+
+        JsonNode profile(String choice,String avatar,MockMultipartFile photo,int code) throws Exception {
+            var builder = org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .multipart(org.springframework.http.HttpMethod.PUT,"/api/profile");
+            if (photo != null) builder.file(photo);
+            if (avatar != null) builder.param("avatarId",avatar);
+            var result = mvc.perform(builder.param("choice",choice).session(session).header("X-CSRF-Token",csrf))
+                .andExpect(status().is(code)).andReturn().getResponse();
+            String response = result.getContentAsString();
+            return response.isBlank() ? json.nullNode() : json.readTree(response);
         }
 
         long upload(String path,String name,byte[] content) throws Exception {

@@ -2,6 +2,7 @@ import React, {useState} from 'react'
 import {api, date, readable} from './api'
 import {Field, Form, Notice, useResource} from './main'
 import {Review, Roster} from './review'
+import {Avatar} from './profile'
 
 export function Classroom({id,user}) {
   const teacher = user.role === 'TEACHER'
@@ -30,7 +31,7 @@ export function Classroom({id,user}) {
   return <>
     <a className="back" href="/classes">All classes</a>
     <div className={'class-hero color-'+item.color}><span className="banner-print" aria-hidden="true"/>
-      <div><p>{item.section} · {item.teacher}</p><h1>{item.name}</h1></div></div>
+      <div><p className="profile-identity"><Avatar profile={{...item,name:item.teacher}} size="small"/>{item.section} · {item.teacher}</p><h1>{item.name}</h1></div></div>
     <nav className="tabs" aria-label="Class sections">
       {tabs.map(value => <button key={value} aria-current={value === tab ? 'page' : undefined} onClick={() => {
         setTab(value); setMessage(''); setError('')
@@ -98,7 +99,7 @@ function AttemptList({id,open}) {
   return <details><summary>Student attempts{data ? ' · ' + data.length : ''}</summary>
     <Notice error>{error}</Notice>
     <ul className="plain-list">{data?.map(item => <li key={item.id}>
-      <div>{item.name} <small className="muted">· {readable(item.state)}</small></div>
+      <div className="profile-identity"><Avatar profile={item} size="small"/><span>{item.name} <small className="muted">· {readable(item.state)}</small></span></div>
       {['EVALUATED','FINALIZED','INTERRUPTED','CLOSING'].includes(item.state)
         && <button className="text-button" onClick={() => open(item.id)}>Open review</button>}
     </li>)}</ul>

@@ -1,6 +1,7 @@
 import React, {useState} from 'react'
 import {api,date,readable} from './api'
 import {Field, Form, Notice, useResource} from './main'
+import {Avatar} from './profile'
 
 export function Roster({id,user,notify}) {
   const [revision,setRevision] = useState(0)
@@ -18,7 +19,7 @@ export function Roster({id,user,notify}) {
         notify('New join code: '+code)
       })}>Rotate join code</button>}</div>
     <Notice error>{error}</Notice>
-    <ul className="plain-list">{data?.map(item => <li key={item.id}><span>{item.name} · {item.email}</span>
+    <ul className="plain-list">{data?.map(item => <li key={item.id}><span className="profile-identity"><Avatar profile={item} size="small"/>{item.name} · {item.email}</span>
       {user.role === 'ADMIN' && <button className="text-button" onClick={() => action(() =>
         api(path+'/members/'+item.id,'DELETE'))}>Remove</button>}</li>)}</ul>
     {user.role === 'ADMIN' && <div className="form-grid">
@@ -57,8 +58,8 @@ export function Admin() {
       </Form>
     </section>
     <section className="panel"><h2>Accounts</h2><ul className="plain-list">{accounts.data?.map(item => <li key={item.id}>
-      <div>{item.name}<small className="muted account-detail">{item.email} · {readable(item.role)} ·
-        {item.active ? item.activated ? ' Active' : ' Awaiting activation' : ' Disabled'}</small></div>
+      <div className="profile-identity"><Avatar profile={item} size="small"/><div>{item.name}<small className="muted account-detail">{item.email} · {readable(item.role)} ·
+        {item.active ? item.activated ? ' Active' : ' Awaiting activation' : ' Disabled'}</small></div></div>
       {item.role !== 'ADMIN' && <div className="actions">
         {item.active && <button className="secondary" onClick={() => action(async () => {
           const {code} = await api('/admin/accounts/'+item.id+'/reset','POST')
@@ -70,7 +71,7 @@ export function Admin() {
     </li>)}</ul></section>
     <section className="panel"><h2>Interrupted attempts</h2>
       {interrupted.data?.length === 0 && <p className="muted">No attempts need recovery.</p>}
-      <ul className="plain-list">{interrupted.data?.map(item => <li key={item.id}>{item.name} · {item.title}
+      <ul className="plain-list">{interrupted.data?.map(item => <li key={item.id}><span className="profile-identity"><Avatar profile={item} size="small"/>{item.name} · {item.title}</span>
         <button className="secondary" onClick={() => action(() => api('/attempts/'+item.id+'/restore','POST'))}>Restore attempt</button>
       </li>)}</ul>
     </section>
@@ -85,7 +86,7 @@ export function Review({id,back}) {
     <button className="text-button back" onClick={back}>Back to evaluations</button>
     <Notice error>{error}</Notice>
     {data && <>
-      <div className="page-title"><div><p className="eyebrow">{data.title}</p><h1>{data.name}</h1></div>
+      <div className="page-title"><div><p className="eyebrow">{data.title}</p><h1 className="profile-identity"><Avatar profile={data} size="navbar"/>{data.name}</h1></div>
         <span className="chip">{readable(data.state)}</span></div>
       <section className="panel review-summary">
         <div><p className="muted">AI mark</p><strong className="score">{data.ai_mark} / 100</strong></div>
@@ -116,7 +117,7 @@ export function Review({id,back}) {
         </Form>}
         {data.revisions.length > 0 && <><h3>Mark history</h3><ul className="plain-list">{data.revisions.map((item,index) =>
           <li key={index}><div>{item.before_mark} → {item.after_mark} · {item.reason}
-            <small className="muted account-detail">{item.name} · {date(item.created_at)}</small></div></li>)}</ul></>}
+            <small className="muted profile-identity"><Avatar profile={item} size="small"/>{item.name} · {date(item.created_at)}</small></div></li>)}</ul></>}
       </section>
     </>}
   </>

@@ -14,7 +14,7 @@ public class Voxam {
         SpringApplication.run(Voxam.class, args);
     }
 
-    @GetMapping({"/login", "/activate", "/classes", "/classes/{id}", "/attempts/{id}", "/admin"})
+    @GetMapping({"/login", "/activate", "/classes", "/classes/{id}", "/attempts/{id}", "/admin", "/account"})
     public String application() {
         return "forward:/index.html";
     }
