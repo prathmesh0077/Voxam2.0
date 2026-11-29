@@ -6,7 +6,7 @@
 .nerd-icon { font-family: "Voxam Nerd Icons"; font-weight: 400; line-height: 1; }
 :root {
   color-scheme: light;
-  --class-card-surface: #e2e3de;
+  --class-card-surface: var(--paper);
   --paper: #f7f5ef; --surface: #fff; --surface-muted: #efeee5; --surface-raised: #fff; --ink: #1b1c17;
   --popup-shadow: 0 8px 22px rgb(0 0 0 / .14);
   --dialog-backdrop: rgb(14 24 19 / .53);
@@ -82,14 +82,16 @@ small { font-size: .84rem; }
 .due, .classes-panel { padding: clamp(16px, 2vw, 24px); }
 .due { margin-bottom: 24px; }
 .due h2, .classes-toolbar h2 { margin-bottom: .35rem; font-size: 1.25rem; }
-.due-empty { text-align: center; margin: .85rem 0 0; color: var(--subtle); }
+.due:has(> .due-empty) { display: flex; align-items: baseline; flex-wrap: wrap; gap: .25rem 1rem; padding-block: .875rem; }
+.due:has(> .due-empty) h2, .due-empty { margin: 0; }
+.due-empty { color: var(--subtle); }
 .due .plain-list li { padding-block: .45rem; }
 .classes-panel { background: color-mix(in srgb,var(--surface) 72%,var(--paper)); }
 .classes-toolbar { gap: .5rem; }
 .classes-toolbar h2 { margin: 0; }
 .class-action-form { margin-block: .5rem 1.25rem; }
 .class-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18.5rem), 1fr)); gap: 18px; }
-.class-card { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 7.625rem 1fr; height: 14rem; min-width: 0; overflow: hidden; color: inherit; text-decoration: none; border-radius: var(--radius); background: var(--class-card-surface,var(--surface)); }
+.class-card { border: 1px solid var(--line); display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 7.625rem 1fr; height: 14rem; min-width: 0; overflow: hidden; color: inherit; text-decoration: none; border-radius: var(--radius); background: var(--class-card-surface,var(--surface)); }
 .class-card:hover { background-color: color-mix(in srgb,var(--class-card-surface,var(--surface)) 95%,var(--primary)); }
 :is(.workspace-attempt,.evaluation):is(:hover,:focus-within) { background-color: color-mix(in srgb,var(--surface) 93%,var(--primary)); }
 .class-banner, .class-hero { position: relative; isolation: isolate; overflow: hidden; background: var(--card-color); color: #1e1e2e; }
