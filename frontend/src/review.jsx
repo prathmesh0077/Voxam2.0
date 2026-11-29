@@ -78,12 +78,12 @@ export function Admin() {
   </>
 }
 
-export function Review({id,back}) {
+export function Review({id,back,backLabel = 'Back to classroom'}) {
   const [revision,setRevision] = useState(0)
   const path = '/attempts/'+id
   const {data,error} = useResource(() => api(path+'/review'),[id,revision],5000)
   return <>
-    <button className="text-button back review-back" onClick={back}>Back to classroom</button>
+    <button className="text-button back review-back" onClick={back}>{backLabel}</button>
     <Notice error>{error}</Notice>
     {data && <>
       <div className="page-title"><div><p className="review-title">{data.title}</p><h1 className="profile-identity"><Avatar profile={data} size="navbar"/>{data.name}</h1></div>

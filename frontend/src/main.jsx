@@ -5,9 +5,10 @@ import '@fontsource/roboto/500.css'
 import '@fontsource/roboto/700.css'
 import './theme.css'
 import {api, date} from './api'
-import {Classroom} from './classroom'
+import {Classroom, Projects} from './classroom'
 import {ExamRoom} from './exam-room'
-import {Admin} from './review'
+import {Admin, Review} from './review'
+import {WorkspaceAttempts} from './workspace-attempts'
 import {AccountSettings, Avatar, ProfileMenu} from './profile'
 import {ClassColorPicker, classColorStyle} from './class-colors'
 
@@ -175,7 +176,18 @@ function App() {
   const {user} = session
   if (!user) return <Auth onLogin={refresh} dark={dark} toggleTheme={toggleTheme}/>
   const [,route,id] = location.pathname.split('/')
-  if (route === 'attempts' && user.role === 'STUDENT' && id) return <ExamRoom id={id}/>
+  const student = user.role === 'STUDENT'
+  const teacher = user.role === 'TEACHER'
+  if (route === 'attempts' && student && id) return <ExamRoom id={id}/>
+  const reviewReturn = new URLSearchParams(location.search).get('from') === 'results' ? 'results' : 'history'
+  const navigation = user.role === 'ADMIN' ? [['admin','Admin','⚙']] : [
+    ['classes','Classes','▦'],
+    ...(student ? [['projects','My Projects','▤']] : []),
+    ['results','Results','✓'],
+    ['history','History','◷'],
+  ]
+  const activeRoute = route === 'reviews' && teacher ? reviewReturn :
+    ['account','projects','results','history'].includes(route) ? route : 'classes'
   return <div className={collapsed ? 'app sidebar-collapsed' : 'app'}>
     <header className="app-bar"><div className="app-bar-start">
       <button type="button" className="sidebar-toggle" onClick={toggleSidebar}
@@ -190,15 +202,19 @@ function App() {
       }}/>
     </header>
     <nav className="nav" id="main-sidebar" aria-label="Main navigation">
-      {user.role === 'ADMIN' ? <a href="/admin" aria-current="page" aria-label="Admin" title={collapsed ? 'Admin' : undefined}>
-        <span className="nav-icon" aria-hidden="true">⚙</span><span className="nav-label">Admin</span></a> :
-        <a href="/classes" aria-current={route !== 'account' ? 'page' : undefined} aria-label="Classes" title={collapsed ? 'Classes' : undefined}>
-          <span className="nav-icon" aria-hidden="true">▦</span><span className="nav-label">Classes</span></a>}
+      {navigation.map(([page,label,icon]) => <a key={page} href={'/'+page}
+        aria-current={page === activeRoute || page === 'admin' ? 'page' : undefined} aria-label={label} title={collapsed ? label : undefined}>
+        <span className="nav-icon" aria-hidden="true">{icon}</span><span className="nav-label">{label}</span></a>)}
     </nav>
     <main className="page">
       {user.role === 'ADMIN' ? <Admin/> : route === 'account' ? <AccountSettings user={user}
         onSave={updated => setSession(previous => ({...previous,user:updated}))}/> :
-        route === 'classes' && id ? <Classroom id={id} user={user}/> : <Dashboard user={user}/>}
+        route === 'classes' && id ? <Classroom id={id} user={user}/> :
+        route === 'projects' && student ? <Projects standalone/> :
+        route === 'results' || route === 'history' ? <WorkspaceAttempts kind={route} teacher={teacher}/> :
+        route === 'reviews' && teacher && id ? <Review id={id}
+          backLabel={reviewReturn === 'results' ? 'Back to results' : 'Back to history'}
+          back={() => location.assign('/'+reviewReturn)}/> : <Dashboard user={user}/>}
     </main>
   </div>
 }

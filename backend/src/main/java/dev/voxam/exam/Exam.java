@@ -113,7 +113,8 @@ public class Exam {
                 if (!Boolean.TRUE.equals(attempt.get("accepting"))) throw conflict("The evaluation window has closed.");
                 long startTime = now();
                 db.sql("""
-                    update attempt set state='IN_PROGRESS', voice=?, live_interview=?, consent_version='pilot-v1', heartbeat_at=?,clock_at=?
+                    update attempt set state='IN_PROGRESS', voice=?, live_interview=?, consent_version='pilot-v1',
+                      started_at=statement_timestamp(),heartbeat_at=?,clock_at=?
                     where id=?
                     """).params(voice,voice && Boolean.TRUE.equals(body.get("liveInterview")),startTime,startTime,id).update();
                 nextTurn(attempt);

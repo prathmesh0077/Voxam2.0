@@ -124,7 +124,7 @@ export function Classroom({id,user}) {
         </Form>
       </ClassroomDialog>}
     </section>}
-    {tab === 'My project' && <Projects notify={setMessage}/>}
+    {tab === 'My project' && <Projects/>}
     {tab === 'Materials' && <section>
       <h2>Study materials</h2>
       <section className="panel">
@@ -251,18 +251,21 @@ function ProjectPicker({evaluation,close,start}) {
   </ClassroomDialog>
 }
 
-function Projects({notify}) {
+export function Projects({standalone = false}) {
   const [revision,setRevision] = useState(0)
   const [deleting,setDeleting] = useState(null)
+  const [message,setMessage] = useState('')
   const {data,error} = useResource(() => api('/projects'),[revision],2500)
-  return <section aria-label="My project">
-    <h2>My project</h2>
+  return <section aria-labelledby="student-projects-title">
+    {standalone ? <div className="page-title"><h1 id="student-projects-title">My Projects</h1></div> :
+      <h2 id="student-projects-title">My project</h2>}
+    <Notice>{message}</Notice>
     <section className="panel">
       <Form button="Upload project" run={async (fields,form) => {
         if (!fields.get('file')?.size) fields.delete('file')
         await api('/projects','POST',fields)
         form.reset()
-        notify('Project uploaded. You can choose it for a viva when analysis is complete.')
+        setMessage('Project uploaded. You can choose it for a viva when analysis is complete.')
         setRevision(value => value + 1)
       }}>
         <Field label="Public GitHub URL" type="url" name="url" placeholder="https://github.com/owner/repository"/>
@@ -288,7 +291,7 @@ function Projects({notify}) {
           await api('/projects/'+deleting.id,'DELETE')
           setDeleting(null)
           setRevision(value => value + 1)
-          notify('Project removed.')
+          setMessage('Project removed.')
         }}>
           <button type="button" className="text-button" onClick={() => setDeleting(null)}>Cancel</button>
         </Form>

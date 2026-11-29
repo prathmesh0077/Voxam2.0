@@ -23,6 +23,32 @@ public class Review {
         this.materials=materials;
     }
 
+    @GetMapping("/results")
+    List<Map<String,Object>> results(HttpServletRequest request) {
+        return workspaceAttempts(user(request,"STUDENT","TEACHER"),true);
+    }
+
+    @GetMapping("/history")
+    List<Map<String,Object>> history(HttpServletRequest request) {
+        return workspaceAttempts(user(request,"STUDENT","TEACHER"),false);
+    }
+
+    private List<Map<String,Object>> workspaceAttempts(User viewer, boolean finalizedOnly) {
+        return db.sql("""
+            select a.id,e.title,c.name as class_name,s.name as student_name,a.state,a.started_at,a.finalized_at,
+              case when a.state='FINALIZED' then a.final_mark end as final_mark
+            from attempt a join evaluation e on e.id=a.evaluation_id
+              join classroom c on c.id=e.class_id join account s on s.id=a.student_id
+            where c.deleted_at is null and a.started_at is not null
+              and (not :finalizedOnly or a.state='FINALIZED')
+              and ((:teacher and c.teacher_id=:viewer) or (not :teacher and a.student_id=:viewer and exists (
+                select 1 from membership m where m.class_id=c.id and m.student_id=:viewer
+              )))
+            order by a.started_at desc,a.id desc
+            """).param("finalizedOnly",finalizedOnly).param("teacher",viewer.role().equals("TEACHER"))
+            .param("viewer",viewer.id()).query().listOfRows();
+    }
+
     @GetMapping("/evaluations/{id}/attempts")
     List<Map<String,Object>> list(@PathVariable long id,HttpServletRequest request) {
         var teacher = user(request,"TEACHER");

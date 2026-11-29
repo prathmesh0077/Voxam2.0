@@ -371,6 +371,24 @@ class PilotIT {
         assertFalse(timeLimit.path("running").asBoolean());
         teacher.call("POST","/evaluations/"+timed+"/stop",null,200);
 
+        var studentHistory = student.call("GET","/history",null,200);
+        assertEquals(1,studentHistory.size());
+        assertEquals(first,"/attempts/"+studentHistory.get(0).path("id").asLong());
+        assertFalse(studentHistory.get(0).path("started_at").asText().isBlank());
+        var secondHistory = second.call("GET","/history",null,200);
+        assertEquals(5,secondHistory.size());
+        assertEquals(timedAttempt,"/attempts/"+secondHistory.get(0).path("id").asLong());
+        assertTrue(secondHistory.get(0).path("final_mark").isNull());
+        var results = teacher.call("GET","/results",null,200);
+        assertEquals(3,results.size());
+        assertEquals("Software engineering",results.get(0).path("class_name").asText());
+        assertEquals(18,student.call("GET","/results",null,200).get(0).path("final_mark").asInt());
+        assertEquals(2,second.call("GET","/results",null,200).size());
+        assertEquals(6,teacher.call("GET","/history",null,200).size());
+        assertEquals(0,otherTeacher.call("GET","/results",null,200).size());
+        assertEquals(0,otherTeacher.call("GET","/history",null,200).size());
+        admin.call("GET","/history",null,403);
+
         settings.put("opensAt",Instant.now().plusSeconds(3600).toString());
         settings.put("closesAt",Instant.now().plusSeconds(7200).toString());
         long scheduled = teacher.call("POST",evaluations,settings,200).path("id").asLong();
@@ -385,6 +403,8 @@ class PilotIT {
         teacher.call("POST","/evaluations/"+scheduled+"/publish",null,404);
         teacher.call("GET",first+"/review",null,404);
         student.call("GET",first,null,404);
+        assertEquals(0,teacher.call("GET","/history",null,200).size());
+        assertEquals(0,student.call("GET","/results",null,200).size());
         assertEquals(1,student.call("GET","/projects",null,200).size());
     }
 

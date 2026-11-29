@@ -19,7 +19,8 @@ public class Voxam {
         SpringApplication.run(Voxam.class, args);
     }
 
-    @GetMapping({"/", "/index.html", "/login", "/activate", "/classes", "/classes/{id}", "/attempts/{id}", "/admin", "/account"})
+    @GetMapping({"/", "/index.html", "/login", "/activate", "/classes", "/classes/{id}", "/attempts/{id}",
+        "/projects", "/results", "/history", "/reviews/{id}", "/admin", "/account"})
     public ResponseEntity<Resource> application() {
         // The HTML points to assets whose names change with each build.
         return ResponseEntity.ok()
