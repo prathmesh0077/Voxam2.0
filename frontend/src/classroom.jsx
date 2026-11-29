@@ -98,7 +98,7 @@ export function Classroom({id,user}) {
         setCreate(null); setMessage('Evaluation draft saved. Publish it to make it visible to students.'); refresh()
       }}/>}
       <div className="stack evaluation-list">{rows?.map(evaluation =>
-        <EvaluationRow key={evaluation.id} evaluation={evaluation} teacher={teacher} review={setReview}
+        <EvaluationRow key={evaluation.id} evaluation={evaluation} teacher={teacher} review={setReview} showStartTime={history}
           showInfo={() => setInfoId(evaluation.id)}
           start={() => evaluation.requires_project && !evaluation.attempt_id
             ? setPicker(evaluation) : action(() => start(evaluation))}
@@ -147,7 +147,7 @@ function ClassBack() {
   </a>
 }
 
-function EvaluationRow({evaluation,teacher,review,showInfo,start,edit,publish,stop}) {
+function EvaluationRow({evaluation,teacher,review,showStartTime,showInfo,start,edit,publish,stop}) {
   const [expanded,setExpanded] = useState(false)
   const menu = useRef(null)
   const trigger = useRef(null)
@@ -171,11 +171,14 @@ function EvaluationRow({evaluation,teacher,review,showInfo,start,edit,publish,st
   },[])
 
   return <article className="evaluation">
-    <div className="evaluation-row">
+    <div className={showStartTime ? 'evaluation-row evaluation-history-row' : 'evaluation-row'}>
       <h3>{canReview || canStart ? <button type="button" className="evaluation-title"
         aria-expanded={canReview ? expanded : undefined}
         aria-label={canStart ? startLabel+' · '+evaluation.title : undefined}
         onClick={canReview ? () => setExpanded(value => !value) : start}>{evaluation.title}</button> : evaluation.title}</h3>
+      {showStartTime && <time className="muted evaluation-start-time" dateTime={evaluation.opens_at} title="Evaluation start">
+        {date(evaluation.opens_at)}
+      </time>}
       <details className="evaluation-menu" ref={menu} onKeyDown={event => {
         if (event.key === 'Escape') {
           menu.current.open = false

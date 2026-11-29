@@ -125,6 +125,9 @@ details summary { cursor: pointer; min-height: 48px; align-content: center; colo
 .evaluation { min-width: 0; border-radius: var(--radius); background: var(--surface); }
 .evaluation-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .3rem clamp(.75rem, 2vw, 1.2rem); }
 .evaluation-row h3 { min-width: 0; margin: 0; font-size: 1.05rem; }
+.evaluation-history-row { display: grid; grid-template-columns: minmax(44px, 1fr) fit-content(55%) minmax(44px, 1fr); }
+.evaluation-history-row .evaluation-menu { justify-self: end; }
+.evaluation-start-time { font-size: .88rem; text-align: center; }
 .evaluation-title { min-height: 44px; padding: 0; border: 0; border-radius: 4px; background: transparent; font: inherit; text-align: left; overflow-wrap: anywhere; }
 .evaluation-title:not(:disabled):hover { box-shadow: none; text-decoration: underline; color: var(--primary); }
 .evaluation-menu { position: relative; flex: none; margin: 0; }
