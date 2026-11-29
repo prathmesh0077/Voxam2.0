@@ -83,7 +83,7 @@ export function Review({id,back}) {
   const path = '/attempts/'+id
   const {data,error} = useResource(() => api(path+'/review'),[id,revision],5000)
   return <>
-    <button className="text-button back" onClick={back}>Back to evaluations</button>
+    <button className="text-button back" onClick={back}>Back to classroom</button>
     <Notice error>{error}</Notice>
     {data && <>
       <div className="page-title"><div><p className="review-title">{data.title}</p><h1 className="profile-identity"><Avatar profile={data} size="navbar"/>{data.name}</h1></div>

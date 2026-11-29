@@ -97,13 +97,10 @@ details summary { cursor: pointer; min-height: 48px; align-content: center; colo
 .stack { display: grid; gap: 14px; margin-bottom: 18px; }
 .stack > .panel { margin: 0; }
 .evaluation-list { gap: .65rem; margin-top: .75rem; }
-.evaluation { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
-.evaluation-row { display: flex; align-items: center; gap: clamp(.5rem, 2vw, 1rem); padding: .55rem clamp(.65rem, 2vw, 1rem); }
-.evaluation-icon { display: grid; place-items: center; flex: 0 0 2.35rem; height: 2.35rem; border-radius: 10px; color: var(--on-mist); background: var(--mist); font-size: 1.4rem; }
-.evaluation-info { flex: 1; min-width: 0; }
-.evaluation-info h3, .evaluation-info p { margin: 0; }
-.evaluation-info p { font-size: .85rem; }
-.evaluation-title { min-height: 0; padding: 0; border: 0; border-radius: 4px; font: inherit; text-align: left; }
+.evaluation { min-width: 0; border-radius: var(--radius); background: var(--surface); }
+.evaluation-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .3rem clamp(.75rem, 2vw, 1.2rem); }
+.evaluation-row h3 { min-width: 0; margin: 0; font-size: 1.05rem; }
+.evaluation-title { min-height: 44px; padding: 0; border: 0; border-radius: 4px; background: transparent; font: inherit; text-align: left; overflow-wrap: anywhere; }
 .evaluation-title:not(:disabled):hover { box-shadow: none; text-decoration: underline; color: var(--primary); }
 .evaluation-menu { position: relative; flex: none; }
 .evaluation-menu summary { display: grid; place-items: center; width: 44px; min-height: 44px; border-radius: var(--full); font-size: 1.45rem; list-style: none; }
@@ -115,12 +112,12 @@ details summary { cursor: pointer; min-height: 48px; align-content: center; colo
 .evaluation-attempts h4 { margin: .6rem 0 .25rem; }
 .evaluation-dialog { width: min(35rem, calc(100% - 2rem)); max-height: calc(100dvh - 2rem); margin: auto; color: var(--ink); }
 .evaluation-dialog::backdrop { background: rgb(14 24 19 / .53); }
+.evaluation-facts { display: grid; gap: .6rem; margin: .75rem 0 0; }
+.evaluation-facts > div { display: grid; grid-template-columns: minmax(5.75rem, 30%) 1fr; gap: .6rem; }
+.evaluation-facts dt { font-weight: 500; }
+.evaluation-facts dd { margin: 0; color: var(--subtle); }
 .project-evidence { margin-bottom: 1rem; }
 .project-evidence pre { max-height: 28rem; overflow: auto; }
-@media (max-width: 480px) {
-  .evaluation-icon { display: none; }
-  .evaluation-row > .chip { font-size: .73rem; }
-}
 .plain-list { padding: 0; margin: .5rem 0 0; list-style: none; }
 .plain-list li { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; padding: .7rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .chip { display: inline-block; font-size: .83rem; font-weight: 700; background: var(--mist); color: var(--on-mist); padding: .24rem .55rem; border-radius: 8px; margin-bottom: .4rem; }

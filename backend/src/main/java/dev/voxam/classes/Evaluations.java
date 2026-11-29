@@ -28,7 +28,15 @@ public class Evaluations {
         return db.sql("""
             select e.*, a.id as attempt_id, a.state as attempt_state, a.final_mark,
               e.published and e.stopped_at is null and now() between e.opens_at and e.closes_at as accepting,
-              now() > e.closes_at as expired
+              now() > e.closes_at as expired,
+              e.published
+                and exists (select 1 from membership m where m.class_id=e.class_id)
+                and not exists (
+                  select 1 from membership m where m.class_id=e.class_id and not exists (
+                    select 1 from attempt graded
+                    where graded.evaluation_id=e.id and graded.student_id=m.student_id and graded.state='FINALIZED'
+                  )
+                ) as all_students_graded
             from evaluation e left join attempt a on a.evaluation_id=e.id and a.student_id=?
             where e.class_id=? and (e.published or ?) order by coalesce(e.stopped_at,e.closes_at) desc,e.id desc
             """).params(who.id(),id,!who.role().equals("STUDENT")).query().listOfRows();

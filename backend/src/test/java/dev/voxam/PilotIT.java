@@ -160,6 +160,8 @@ class PilotIT {
         teacher.call("POST",first+"/finalize",mark,200);
         assertEquals(18,student.call("GET",first,null,200).path("final_mark").asInt());
         assertEquals(1,teacher.call("GET",first+"/review",null,200).path("revisions").size());
+        String evaluations = "/classes/"+classId+"/evaluations";
+        assertFalse(teacher.call("GET",evaluations,null,200).get(0).path("all_students_graded").asBoolean());
         second.call("POST",other+"/start",Map.of("consent",true,"fullscreen",true,"voice",true,"devices",true),200);
         var active = waitFor(second,other,body -> body.path("turn").path("status").asText().equals("READY"));
         long turn = active.path("turn").path("id").asLong();
@@ -211,6 +213,12 @@ class PilotIT {
         assertEquals(8,pcm.getInt(40));
         for (int i=0;i<4;i++) assertEquals(i,pcm.getShort(44+i*2));
         assertEquals(0,db.sql("select count(*) from audio_part where turn_id=?").param(turn).query(Integer.class).single());
+        assertFalse(student.call("GET",evaluations,null,200).get(0).path("all_students_graded").asBoolean());
+        teacher.call("POST",other+"/finalize",Map.of("mark",100,"version",graded.path("version").asInt(),
+            "reason","Teacher assessment"),200);
+        for (var client : List.of(teacher,student,second)) {
+            assertTrue(client.call("GET",evaluations,null,200).get(0).path("all_students_graded").asBoolean());
+        }
         var anotherEval = teacher.call("POST","/classes/"+classId+"/evaluations",settings,200).path("id").asLong();
         teacher.call("POST","/evaluations/"+anotherEval+"/publish",null,200);
         String attemptToLeave = prepare(second,anotherEval,alternateProject);
@@ -218,6 +226,12 @@ class PilotIT {
         var gaveUp = second.call("POST",attemptToLeave+"/end",Map.of("action","give_up"),200);
         assertEquals("gave_up",gaveUp.path("reason").asText());
         assertEquals("EVALUATED",gaveUp.path("state").asText());
+        var alternateReview = teacher.call("GET",attemptToLeave+"/review",null,200);
+        teacher.call("POST",attemptToLeave+"/finalize",Map.of("mark",0,"version",alternateReview.path("version").asInt(),
+            "reason","Teacher assessment"),200);
+        var incomplete = teacher.call("GET",evaluations,null,200).get(0);
+        assertEquals(anotherEval,incomplete.path("id").asLong());
+        assertFalse(incomplete.path("all_students_graded").asBoolean());
         assertTrue(teacher.call("GET",attemptToLeave+"/review/project",null,200).path("text").asText()
             .contains("The alternate project batches records"));
         assertFalse(teacher.call("GET",other+"/review/project",null,200).path("text").asText()
