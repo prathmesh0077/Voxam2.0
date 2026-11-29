@@ -125,7 +125,7 @@ function Dashboard({user}) {
       </Form>
     </section>}
     <section className="panel due">
-      <div className="section-title"><span className="tile-icon" aria-hidden="true">◷</span><div><h2>Due soon</h2><p className="muted">Next 7 days</p></div></div>
+      <h2>Due soon</h2>
       {next.length === 0 ? <p className="due-empty">No evaluations due in the next 7 days.</p> :
         <ul className="plain-list">{next.map(item => <li key={item.id}><a href={'/classes/' + item.id}>{item.name}</a>
           <span>{date(item.next_due)}</span></li>)}</ul>}
@@ -138,9 +138,9 @@ function Dashboard({user}) {
           'Enter a join code from your teacher to get started.'}</p></div>}
       <div className="class-grid">{classes?.map(item => <a key={item.id} href={'/classes/' + item.id} className="class-card" style={classColorStyle(item.color)}>
         <div className="class-banner"><span className="banner-print" aria-hidden="true"/>
-          <h3>{item.name}</h3></div>
+          <h3 title={item.name}>{item.name}</h3></div>
         <div className="class-meta"><Avatar profile={{...item,name:item.teacher}}/>
-          <div><span>{item.teacher}</span><small>{item.next_due ? 'Next due ' + date(item.next_due) : 'No upcoming evaluation'}</small></div></div>
+          <div className="class-meta-info"><span>{item.teacher}</span><small>{item.next_due ? 'Next due ' + date(item.next_due) : 'No upcoming evaluation'}</small></div></div>
       </a>)}</div>
     </section>
   </>
