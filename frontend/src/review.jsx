@@ -88,7 +88,7 @@ export function Review({id,back,backLabel = 'Back to classroom'}) {
     <Notice error>{error}</Notice>
     {!data && !error && <LoadingState>Loading review…</LoadingState>}
     {data && <>
-      <div className="page-title"><div><p className="review-title">{data.title}</p><h1 className="profile-identity"><Avatar profile={data} size="navbar"/>{data.name}</h1></div>
+      <div className="page-title"><div><p className="review-title">{data.title}</p><h1 className="profile-identity review-student-name"><Avatar profile={data} size="navbar"/>{data.name}</h1></div>
         <span className="chip">{readable(data.state)}</span></div>
       <section className="panel review-summary">
         <div><p className="muted">AI mark</p><strong className="score"><MotionNumber value={data.ai_mark}/> / 100</strong><ScoreTrack value={data.ai_mark}/></div>

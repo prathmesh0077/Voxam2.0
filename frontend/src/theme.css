@@ -368,6 +368,7 @@ audio { max-width: 100%; }
 .interview-confirm { display: grid; gap: .5rem; padding: .75rem; }
 .interview-confirm .actions { margin: 0; }
 .review-title { margin: 0 0 .45rem; font-size: clamp(1.4rem, 3vw, 2.15rem); font-weight: 650; }
+.review-student-name { font-size: 1.5rem; line-height: 1.25; letter-spacing: -.015em; }
 .mark-history { margin-top: 1.35rem; }
 .mark-history-meta { margin-inline-start: auto; }
 .answer-playback { display: grid; gap: .45rem; margin: .8rem 0; }
