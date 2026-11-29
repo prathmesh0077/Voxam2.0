@@ -1,24 +1,49 @@
-import React from 'react'
+import React, {useEffect, useId, useRef} from 'react'
 
-export function ExaminerAvatar({speaking}) {
-  return <div className={'examiner-avatar'+(speaking ? ' is-speaking' : '')} aria-hidden="true">
-    <svg viewBox="0 0 112 112" focusable="false">
-      <circle cx="56" cy="57" r="49" className="robot-halo"/>
-      <path d="M56 28V18" className="robot-outline" fill="none"/>
-      <circle cx="56" cy="15" r="4" className="robot-signal"/>
-      <rect x="16" y="44" width="13" height="24" rx="6" className="robot-ear"/>
-      <rect x="83" y="44" width="13" height="24" rx="6" className="robot-ear"/>
-      <rect x="24" y="27" width="64" height="59" rx="20" className="robot-shell"/>
-      <rect x="32" y="38" width="48" height="38" rx="13" className="robot-screen"/>
-      <g className="robot-eyes">
-        <rect x="41" y="48" width="6" height="11" rx="3"/>
-        <rect x="65" y="48" width="6" height="11" rx="3"/>
+export function ExaminerAvatar({state = 'idle', analyser, size = 160}) {
+  const gradient = useId()
+  const mouth = useRef(null)
+  useEffect(() => {
+    if (state !== 'speaking' || !analyser || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    let frame
+    let level = 0
+    const waveform = new Float32Array(analyser.fftSize)
+    const frequency = new Uint8Array(analyser.frequencyBinCount)
+    function animate() {
+      analyser.getFloatTimeDomainData(waveform)
+      analyser.getByteFrequencyData(frequency)
+      const volume = Math.sqrt(waveform.reduce((sum,value) => sum+value*value,0)/waveform.length)
+      level += (Math.min(1,volume*8)-level)*.37
+      const low = frequency.subarray(2,12).reduce((sum,value) => sum+value,0)/10
+      const mid = frequency.subarray(12,36).reduce((sum,value) => sum+value,0)/24
+      mouth.current?.style.setProperty('--mouth-y',.16+level*1.16)
+      mouth.current?.style.setProperty('--mouth-x',1+level*(mid > low ? .27 : -.23))
+      frame = requestAnimationFrame(animate)
+    }
+    frame = requestAnimationFrame(animate)
+    return () => {
+      cancelAnimationFrame(frame)
+      mouth.current?.style.removeProperty('--mouth-y')
+      mouth.current?.style.removeProperty('--mouth-x')
+    }
+  },[state,analyser])
+
+  return <svg className="voice-agent" data-state={state} data-analyser={!!analyser} width={size} height={size}
+    viewBox="0 0 112 112" focusable="false" aria-hidden="true">
+    <defs>
+      <linearGradient id={gradient} x1="0" x2="0" y1="0" y2="1">
+        <stop stopColor="#b1a0fb"/><stop offset=".55" stopColor="#7c9cf4"/><stop offset="1" stopColor="#4b45ee"/>
+      </linearGradient>
+    </defs>
+    <path className="agent-cloud" fill={'url(#'+gradient+')'}
+      d="M57 7c8 0 15 3 21 8 9-2 18 2 23 9 5 7 7 15 5 23 6 7 8 16 5 24-3 9-10 15-19 18-2 8-8 15-16 18-9 4-20 2-27-5-9 2-18 0-25-6-7-5-10-15-8-23-8-7-12-16-10-25 1-10 8-18 18-22C30 13 43 6 57 7Z"
+      transform="translate(4 3) scale(.92)"/>
+    <g className="agent-gaze" fill="#fff">
+      <g className="agent-eyes">
+        <ellipse cx="44" cy="50" rx="4.5" ry="7"/>
+        <ellipse cx="68" cy="50" rx="4.5" ry="7"/>
       </g>
-      <circle cx="39" cy="64" r="2" className="robot-signal"/>
-      <circle cx="73" cy="64" r="2" className="robot-signal"/>
-      <path d="M51 65q5 5 10 0" className="robot-smile" fill="none"/>
-      <ellipse cx="56" cy="67" rx="6" ry="4" className="robot-mouth"/>
-      <path d="M47 86v6h18v-6" className="robot-outline" fill="none"/>
-    </svg>
-  </div>
+    </g>
+    <ellipse ref={mouth} className="agent-mouth" fill="#fff" cx="56" cy="66" rx="10" ry="7"/>
+  </svg>
 }

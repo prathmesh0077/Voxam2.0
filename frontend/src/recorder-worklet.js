@@ -1,7 +1,7 @@
 class VoxamPcm extends AudioWorkletProcessor {
-  constructor() {
+  constructor(options) {
     super()
-    this.samples = new Float32Array(16000)
+    this.samples = new Float32Array(options.processorOptions?.frameSize ?? 16000)
     this.size = 0
     this.port.onmessage = () => this.flush(true)
   }

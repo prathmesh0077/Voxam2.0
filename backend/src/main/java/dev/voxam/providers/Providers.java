@@ -56,6 +56,8 @@ class Providers {
                     You are an oral examiner for engineering students. Return JSON with a question string.
                     Use the rubric to examine architecture, design decisions, trade-offs, data flow, debugging or related theory.
                     Ask one concise question with a natural transition from the previous answer.
+                    If the most recent turn is marked "Clarification requested", restate its question in clearer words
+                    without revealing the answer or changing the topic. Just return the clarified question.
                     Move from overview toward components, trade-offs and related theory as appropriate.
                     Avoid trivia, line numbers, repeating questions and unsupported assumptions about the materials.
                     At lower difficulty use a concrete example or smaller subproblem without giving away the answer.

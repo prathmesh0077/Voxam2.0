@@ -38,7 +38,7 @@ class ExamWorker {
     @Scheduled(fixedDelay=400,scheduler="examScheduler")
     void work() {
         var candidate = db.sql("""
-            select a.id as attempt_id,t.*,c.label,c.description,c.points as max_points,a.voice
+            select a.id as attempt_id,t.*,c.label,c.description,c.points as max_points,a.voice,a.live_interview
             from attempt a join lateral
               (select * from turn where attempt_id=a.id order by position desc limit 1) t on true
             join criterion c on c.id=t.criterion_id
@@ -60,7 +60,7 @@ class ExamWorker {
                 case "QUESTION" -> question(attempt,id,turn);
                 case "TRANSLATE" -> translated(id,turn);
                 case "TTS" -> spoken(id,turn);
-                case "TRANSCRIBE" -> transcript(id);
+                case "TRANSCRIBE" -> transcript(id,attempt);
                 case "GRADE" -> grade(attempt,id,turn);
                 case "SCORED" -> () -> {};
                 default -> throw new IllegalStateException("Unexpected work stage");
@@ -95,13 +95,15 @@ class ExamWorker {
         String criterion = criterion(turn);
         String context = context(attempt,criterion);
         var past = db.sql("""
-            select question,coalesce(answer_text,transcript) as transcript from turn where attempt_id=? and status='SCORED'
+            select question,answer_text,transcript from turn where attempt_id=? and status='SCORED'
             order by position desc limit 4
             """).param(attempt).query().listOfRows().reversed();
         var history = new StringBuilder();
         for (var previous : past) {
+            boolean clarify = Boolean.TRUE.equals(turn.get("live_interview")) && Exam.clarificationRequested(previous);
             history.append("\nQuestion: ").append(prefix(Objects.toString(previous.get("question"),""),600))
-                .append("\nAnswer: ").append(prefix(Objects.toString(previous.get("transcript"),""),700));
+                .append(clarify ? "\nClarification requested: " : "\nAnswer: ")
+                .append(prefix(Objects.toString(previous.get("answer_text"),Objects.toString(previous.get("transcript"),"")),700));
         }
         String question = llm.question(context,criterion,history.toString(),(Integer)turn.get("difficulty"),
             (String)turn.get("language"));
@@ -167,7 +169,7 @@ class ExamWorker {
         }
     }
 
-    private Runnable transcript(long id) {
+    private Runnable transcript(long id,long attempt) {
         boolean incomplete = false;
         try {
             transcribePending(fragments(id),false);
@@ -180,11 +182,23 @@ class ExamWorker {
         boolean partial = incomplete;
         return () -> {
             try {
-                String key = audio.consolidate(id);
+                var recording = audio.consolidate(id);
+                var owner = exam.locked(attempt);
+                boolean review = Boolean.TRUE.equals(owner.get("live_interview")) && !"CLOSING".equals(owner.get("state"));
+                long now = Exam.now();
                 db.sql("""
-                    update turn set transcript=?,answer_text=coalesce(answer_text,?),answer_audio_key=?,
-                      stt_incomplete=?,status='GRADE' where id=?
-                    """).params(text,text,key,partial,id).update();
+                    update turn set transcript=:raw,answer_text=coalesce(answer_text,:draft),
+                      answer_audio_key=:audio,answer_duration_ms=:duration,stt_incomplete=:partial,status=:stage,
+                      answer_id=coalesce(answer_id,gen_random_uuid()),
+                      review_until=:reviewUntil,review_limit=:reviewLimit,
+                      answer_submitted_at=case when :review then null else now() end
+                    where id=:id
+                    """).param("raw",text).param("draft",text)
+                    .param("audio",recording == null ? null : recording.key())
+                    .param("duration",recording == null ? null : recording.durationMs())
+                    .param("partial",partial).param("stage",review ? "REVIEW" : "GRADE").param("review",review)
+                    .param("reviewUntil",review ? now+Exam.REVIEW_MS : null)
+                    .param("reviewLimit",review ? now+Exam.REVIEW_LIMIT_MS : null).param("id",id).update();
             } catch (IOException e) {
                 throw new java.io.UncheckedIOException(e);
             }
@@ -229,14 +243,16 @@ class ExamWorker {
     private Runnable grade(long attempt,long id,Map<String,Object> turn) throws IOException {
         String criterion = criterion(turn);
         String transcript = Objects.toString(turn.get("answer_text"),Objects.toString(turn.get("transcript"),""));
-        var award = transcript.isBlank()
+        boolean clarifying = Boolean.TRUE.equals(turn.get("live_interview")) && Exam.clarificationRequested(turn);
+        var award = clarifying ? new LanguageModel.Award(0,"Student asked for the question to be clarified. No points awarded for this turn.",false)
+            : transcript.isBlank()
             ? new LanguageModel.Award(0,"No intelligible answer was transcribed.",true)
             : llm.grade(criterion,(Integer)turn.get("max_points"),(String)turn.get("question"),
                 prefix(transcript,7500),context(attempt,criterion));
         return () -> {
             db.sql("insert into evidence(turn_id,points,justification) values (?,?,?) on conflict do nothing")
                 .params(id,award.points(),award.justification()).update();
-            db.sql("update turn set uncertainty=?,status='SCORED' where id=?").params(award.uncertain() || Boolean.TRUE.equals(turn.get("stt_incomplete")),id).update();
+            db.sql("update turn set uncertainty=?,status='SCORED',answer_id=coalesce(answer_id,gen_random_uuid()),answer_submitted_at=coalesce(answer_submitted_at,now()) where id=?").params(award.uncertain() || Boolean.TRUE.equals(turn.get("stt_incomplete")),id).update();
         };
     }
 

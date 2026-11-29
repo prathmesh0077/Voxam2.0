@@ -86,7 +86,7 @@ export function Review({id,back}) {
     <button className="text-button back" onClick={back}>Back to evaluations</button>
     <Notice error>{error}</Notice>
     {data && <>
-      <div className="page-title"><div><p className="eyebrow">{data.title}</p><h1 className="profile-identity"><Avatar profile={data} size="navbar"/>{data.name}</h1></div>
+      <div className="page-title"><div><p className="review-title">{data.title}</p><h1 className="profile-identity"><Avatar profile={data} size="navbar"/>{data.name}</h1></div>
         <span className="chip">{readable(data.state)}</span></div>
       <section className="panel review-summary">
         <div><p className="muted">AI mark</p><strong className="score">{data.ai_mark} / 100</strong></div>
@@ -99,13 +99,20 @@ export function Review({id,back}) {
         <div className="section-title"><p className="eyebrow">Question {turn.position} · {turn.label}</p>
           <span className="chip">{turn.points ?? '—'} / {turn.max_points}</span></div><h3>{turn.question}</h3>
         <p className="muted">{turn.description} · Difficulty {turn.difficulty}</p>
+        <h4>Answer {turn.position}</h4>
+        {(turn.audio_count > 0 || turn.answer_submitted_at) && <div className="answer-playback">
+          <p className="muted">{[
+            turn.answer_duration_ms != null && formatDuration(turn.answer_duration_ms),
+            turn.answer_submitted_at && 'Submitted '+date(turn.answer_submitted_at),
+          ].filter(Boolean).join(' · ')}</p>
+          {turn.audio_count > 0 && <audio controls preload="metadata" aria-label={'Play answer '+turn.position}
+            src={'/api/turns/'+turn.id+'/answer-audio'}/>}
+        </div>}
         <h4>Submitted answer</h4><blockquote dir="auto">{(turn.answer_text ?? turn.transcript) || 'No text submitted.'}</blockquote>
         {(turn.audio_count > 0 || turn.stt_incomplete || turn.answer_text !== null) && <>
           <h4>Speech transcript</h4><blockquote dir="auto">{turn.transcript || 'No transcript available.'}</blockquote>
           {turn.stt_incomplete && <Notice>Speech recognition could not transcribe the entire recording.</Notice>}
         </>}
-        {turn.audio_count > 0 && <details><summary>Play recorded answer</summary>
-          <audio controls preload="none" aria-label="Complete answer recording" src={'/api/turns/'+turn.id+'/answer-audio'}/></details>}
         <h4>AI assessment</h4><p>{turn.justification || 'Assessment unavailable.'}</p>
         {turn.uncertainty && <Notice>Check this answer against the rubric before assigning marks.</Notice>}
       </article>)}</div></section>
@@ -121,10 +128,15 @@ export function Review({id,back}) {
           <Field label="Mark out of 100" type="number" name="mark" min={0} max={100} defaultValue={data.final_mark ?? data.ai_mark} required/>
           <Field label="Reason for this mark"><textarea name="reason" rows={2} maxLength={1000} required/></Field>
         </Form>}
-        {data.revisions.length > 0 && <><h3>Mark history</h3><ul className="plain-list">{data.revisions.map((item,index) =>
+        {data.revisions.length > 0 && <><h3 className="mark-history">Mark history</h3><ul className="plain-list">{data.revisions.map((item,index) =>
           <li key={index}><div>{item.before_mark} → {item.after_mark} · {item.reason}
             <small className="muted profile-identity"><Avatar profile={item} size="small"/>{item.name} · {date(item.created_at)}</small></div></li>)}</ul></>}
       </section>
     </>}
   </>
+}
+
+function formatDuration(milliseconds) {
+  const seconds = Math.round(milliseconds/1000)
+  return Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0')
 }

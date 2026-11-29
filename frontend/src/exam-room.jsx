@@ -3,16 +3,13 @@ import {api,readable} from './api'
 import {Notice, Field} from './main'
 import {Recorder} from './pcm'
 import {ExaminerAvatar} from './examiner-avatar'
+import {VoiceActivity} from './voice-activity'
 
 const LIVE = ['IN_PROGRESS','EXTENDED']
 const ACTIVE = [...LIVE,'PAUSED']
 const LANGUAGES = {
   'en-IN':'English','hi-IN':'Hindi','mr-IN':'Marathi','bn-IN':'Bengali','ta-IN':'Tamil',
   'te-IN':'Telugu','gu-IN':'Gujarati','kn-IN':'Kannada','ml-IN':'Malayalam','pa-IN':'Punjabi','od-IN':'Odia',
-}
-const stages = {
-  QUESTION:'Preparing question', TTS:'Preparing playback', TRANSLATE:'Changing examiner language',
-  TRANSCRIBE:'Transcribing answer', GRADE:'Assessing answer', SCORED:'Saving assessment',
 }
 function clock(ms) {
   const seconds = Math.ceil(Math.max(0,ms)/1000)
@@ -28,7 +25,9 @@ export function ExamRoom({id}) {
   const [busy,setBusy] = useState(false)
   const [recording,setRecording] = useState(false)
   const [recordStarted,setRecordStarted] = useState(null)
-  const [reviewOpen,setReviewOpen] = useState(false)
+  const [muted,setMuted] = useState(false)
+  const [micError,setMicError] = useState('')
+  const [analyser,setAnalyser] = useState(null)
   const [edited,setEdited] = useState(null)
   const [endAction,setEndAction] = useState(null)
   const [speaking,setSpeaking] = useState(false)
@@ -43,7 +42,13 @@ export function ExamRoom({id}) {
   const live = useRef()
   const player = useRef()
   const recorder = useRef()
-  const answerPlayer = useRef()
+  const micStream = useRef()
+  const playbackContext = useRef()
+  const playbackSource = useRef()
+  const capturePending = useRef(false)
+  const captureListening = useRef(false)
+  const captureBlocked = useRef(false)
+  const voiceDraft = useRef(null)
   const departure = useRef()
   const playback = useRef()
   const requesting = useRef(false)
@@ -110,6 +115,8 @@ export function ExamRoom({id}) {
       window.removeEventListener('focus',returning)
       recorder.current?.cancel()
       player.current?.pause()
+      micStream.current?.getTracks().forEach(track => track.stop())
+      playbackContext.current?.close().catch(() => {})
     }
   },[id])
 
@@ -122,12 +129,54 @@ export function ExamRoom({id}) {
     } catch (failure) {setError(failure.message)}
   }
 
+  function microphoneEnabled(enabled) {
+    micStream.current?.getAudioTracks().forEach(track => {track.enabled = enabled})
+  }
+
+  async function openMicrophone() {
+    if (micStream.current?.getAudioTracks().some(track => track.readyState === 'live')) return micStream.current
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('Microphone access requires a supported browser on localhost or HTTPS.')
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true},
+      video:false,
+    })
+    micStream.current = stream
+    microphoneEnabled(false)
+    for (const track of stream.getAudioTracks()) track.addEventListener('ended',() => {
+      if (micStream.current !== stream) return
+      captureBlocked.current = true
+      captureListening.current = false
+      recorder.current?.stop().catch(() => {})
+      setRecording(false)
+      setMuted(true)
+      setMicError('The microphone disconnected. Reconnect it and select Unmute microphone.')
+    })
+    return stream
+  }
+
   function play(turn) {
     setAudioBlocked(false)
-    if (!turn.has_audio) {ready(turn.id); return}
+    microphoneEnabled(false)
     player.current?.pause()
+    playbackSource.current?.disconnect()
+    playbackSource.current = null
+    setSpeaking(false)
+    setAnalyser(null)
+    if (!turn.has_audio) {ready(turn.id); return}
     const audio = new Audio('/api/turns/'+turn.id+'/question-audio?v='+turn.language)
     player.current = audio
+    const context = playbackContext.current
+    if (context?.state === 'running') {
+      try {
+        const meter = context.createAnalyser()
+        meter.fftSize = 512
+        const source = context.createMediaElementSource(audio)
+        source.connect(meter)
+        meter.connect(context.destination)
+        playbackSource.current = source
+        setAnalyser(meter)
+      } catch {}
+    }
     setReading(true)
     const current = callback => () => {if (player.current === audio) callback()}
     audio.onplaying = current(() => setSpeaking(true))
@@ -152,13 +201,16 @@ export function ExamRoom({id}) {
   useEffect(() => {
     if (!snap) return
     if (snap.state === 'PAUSED') {
+      captureListening.current = false
       recorder.current?.stop().catch(() => {})
       setRecording(false)
-      setReviewOpen(true)
+      microphoneEnabled(false)
       playback.current = undefined
     } else if (!LIVE.includes(snap.state) || turn?.status !== 'READY') {
+      captureListening.current = false
       recorder.current?.cancel()
       recorder.current = null
+      microphoneEnabled(false)
       setRecording(false)
     }
     if (!LIVE.includes(snap.state) || turn?.status !== 'READY') {
@@ -166,19 +218,29 @@ export function ExamRoom({id}) {
       setReading(false)
       setSpeaking(false)
     }
-    if (!['SETUP',...ACTIVE].includes(snap.state) && document.fullscreenElement) document.exitFullscreen().catch(() => {})
+    if (!['SETUP',...ACTIVE].includes(snap.state)) {
+      micStream.current?.getTracks().forEach(track => track.stop())
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
+    }
   },[snap?.state,turn?.status])
+
+  useEffect(() => {
+    if (!network || !captureListening.current) return
+    captureListening.current = false
+    microphoneEnabled(false)
+    recorder.current?.stop().catch(() => {})
+    setRecording(false)
+  },[network])
 
   useEffect(() => {
     setAnswer('')
     setEdited(null)
-    setReviewOpen(false)
     setRecordStarted(null)
     setNotice('')
   },[turn?.id,turn?.recording_take])
 
   useEffect(() => {
-    if (edited === null || turn?.status !== 'READY') return
+    if (edited === null || !['READY','REVIEW'].includes(turn?.status)) return
     const timer = setTimeout(() => {
       api('/turns/'+turn.id+'/draft?take='+turn.recording_take,'PUT',{answer:edited}).catch(() => {})
     },500)
@@ -197,14 +259,27 @@ export function ExamRoom({id}) {
   }
 
   async function enter(start) {
-    await document.documentElement.requestFullscreen()
+    const fullscreen = document.fullscreenElement ? Promise.resolve() : document.documentElement.requestFullscreen()
+    try {
+      playbackContext.current ??= new AudioContext()
+      playbackContext.current.resume().catch(() => {})
+    } catch {}
+    await fullscreen
+    if (start && voice) {
+      await openMicrophone()
+      setMicError('')
+    } else if (!start && live.current?.voice && !micStream.current?.getAudioTracks().some(track => track.readyState === 'live')) {
+      captureBlocked.current = true
+      setMuted(true)
+      setMicError('Select Unmute microphone when you are ready to answer.')
+    }
     const order = Date.now()
     const state = await api(path+(start ? '/start' : '/resume'),'POST',{
-      fullscreen:!!document.fullscreenElement,voice,consent,devices:mic && speaker,
+      fullscreen:!!document.fullscreenElement,voice,consent,devices:mic && speaker,liveInterview:true,
     })
     if (!start) {
       playback.current = undefined
-      setNotice('Your saved audio is available to review. You can continue recording if needed.')
+      setNotice('Interview resumed. Any saved audio will stay with this answer.')
     }
     apply(state,order)
     if (state.turn?.status === 'READY') {
@@ -214,9 +289,10 @@ export function ExamRoom({id}) {
   }
 
   async function micTest() {
-    const stream = await navigator.mediaDevices.getUserMedia({audio:true})
+    const stream = await openMicrophone()
     const context = new AudioContext()
     try {
+      microphoneEnabled(true)
       const meter = context.createAnalyser()
       context.createMediaStreamSource(stream).connect(meter)
       await context.resume()
@@ -229,7 +305,7 @@ export function ExamRoom({id}) {
       }
       if (!detected) throw new Error('No speech detected. Speak during the microphone test.')
       setMic(true)
-    } finally {stream.getTracks().forEach(track => track.stop()); await context.close()}
+    } finally {microphoneEnabled(false); await context.close()}
   }
 
   async function soundTest() {
@@ -250,82 +326,135 @@ export function ExamRoom({id}) {
   const finalText = edited ?? turn?.answer_draft ?? transcript
   const turnPath = turn ? '/turns/'+turn.id : ''
   const takeQuery = '?take='+turn?.recording_take
+  voiceDraft.current = edited ?? turn?.answer_draft
 
-  async function startRecording() {
-    answerPlayer.current?.pause()
-    let sequence = turn.next_part
-    const current = await Recorder.open(async bytes => {
-      await api(turnPath+'/audio-parts/'+sequence+takeQuery,'PUT',bytes,'audio/wav')
-      sequence++
-    }, () => task(async () => {
-      setNotice('The microphone disconnected. Review the audio saved so far.')
-      await stopRecording()
-    }))
-    try {
-      await api(turnPath+'/recording/start','POST')
-      recorder.current = current
-      current.start()
-      setRecordStarted(Date.now()-turn.next_part*1000)
-      setRecording(true)
-      setReviewOpen(false)
-    } catch (failure) {current.cancel(); throw failure}
-  }
-
-  async function stopRecording() {
+  async function automaticFinish(current,question) {
+    if (captureBlocked.current || recorder.current !== current || capturePending.current) return
+    capturePending.current = true
+    captureListening.current = false
     setRecording(false)
-    setReviewOpen(true)
-    const current = recorder.current
-    if (current) {
-      try {
-        await current.stop()
-      } catch (failure) {
-        if (live.current?.state === 'PAUSED' || network) throw failure
-        await api(turnPath+'/recording/start','POST')
-        await current.stop()
+    microphoneEnabled(false)
+    try {
+      await current.stop()
+      const editedAnswer = voiceDraft.current
+      await api('/turns/'+question.id+'/finish','POST',{
+        take:question.recording_take,...(editedAnswer == null ? {} : {answer:editedAnswer}),
+      })
+      if (recorder.current === current) recorder.current = null
+    } catch (failure) {
+      if (live.current?.turn?.id !== question.id || !ACTIVE.includes(live.current.state)) return
+      captureBlocked.current = true
+      setMuted(true)
+      setMicError('Couldn’t send the answer yet. Unmute to retry from the saved audio.')
+    } finally {
+      capturePending.current = false
+      refresh()
+    }
+  }
+
+  async function startListening(question) {
+    const path = '/turns/'+question.id
+    capturePending.current = true
+    try {
+      const stream = await openMicrophone()
+      if (recorder.current) {
+        await api(path+'/recording/start','POST')
+        await recorder.current.stop()
+        recorder.current = null
       }
-      recorder.current = null
+      const result = await api(path+'/recording/start','POST')
+      let sequence = result.next_part
+      const activity = new VoiceActivity({
+        hasPriorSpeech: sequence > 0,
+        onSpeech: () => {setRecordStarted(Date.now()); setRecording(true)},
+        onSilence: () => automaticFinish(current,question),
+      })
+      const current = await Recorder.open(async bytes => {
+        await api(path+'/audio-parts/'+sequence+'?take='+question.recording_take,'PUT',bytes,'audio/wav')
+        sequence++
+      },undefined,{stream,activity})
+      const latest = live.current
+      if (captureBlocked.current || !LIVE.includes(latest?.state) || latest.turn?.id !== question.id || latest.turn?.status !== 'READY') {
+        current.cancel()
+        return
+      }
+      recorder.current = current
+      captureListening.current = true
+      microphoneEnabled(true)
+      if (sequence > 0) {
+        setRecording(true)
+        setRecordStarted(Date.now()-sequence*1000)
+      }
+      current.start()
+    } catch (failure) {
+      microphoneEnabled(false)
+      captureBlocked.current = true
+      setMuted(true)
+      setMicError(failure.name === 'NotAllowedError'
+        ? 'Microphone access was denied. Allow it in your browser and select Unmute microphone.'
+        : 'Couldn’t listen. Check your microphone and select Unmute microphone.')
+    } finally {capturePending.current = false}
+  }
+
+  useEffect(() => {
+    if (!snap?.voice || !snap.running || !LIVE.includes(snap.state) || turn?.status !== 'READY' ||
+        reading || muted || network || !document.fullscreenElement || capturePending.current || captureListening.current) return
+    startListening(turn)
+  },[snap?.state,snap?.running,turn?.id,turn?.status,reading,muted,network])
+
+  async function toggleMute() {
+    setMicError('')
+    if (muted) {
+      await openMicrophone()
+      captureBlocked.current = false
+      setMuted(false)
+    } else {
+      captureBlocked.current = true
+      captureListening.current = false
+      setMuted(true)
+      microphoneEnabled(false)
+      setRecording(false)
+      if (recorder.current) {
+        await recorder.current.stop()
+        recorder.current = null
+      }
+      if (turn?.status === 'READY') await api(turnPath+'/recording/stop'+takeQuery,'POST')
+      refresh()
     }
-    await api(turnPath+'/recording/stop'+takeQuery,'POST')
-    refresh()
-  }
-
-  async function resetRecording() {
-    const order = Date.now()
-    const view = await api(turnPath+'/recording/reset'+takeQuery,'POST')
-    recorder.current?.cancel()
-    recorder.current = null
-    apply(view,order)
-    setEdited(null)
-    setReviewOpen(false)
-  }
-
-  function voiceAnswer() {
-    const value = edited ?? turn.answer_draft
-    return value == null ? {take:turn.recording_take} : {take:turn.recording_take,answer:value}
-  }
-
-  async function finish() {
-    if (snap.voice && recorder.current) await stopRecording()
-    await api(turnPath+'/finish','POST',snap.voice ? voiceAnswer() : {answer})
-    refresh()
-  }
-
-  async function endViva(action) {
-    if (action === 'submit' && snap.voice && recorder.current && LIVE.includes(snap.state)) await stopRecording()
-    const body = {action}
-    if (turn?.status === 'READY' && action === 'submit') {
-      Object.assign(body,{turnId:turn.id},snap.voice ? voiceAnswer() : {answer})
-    }
-    const order = Date.now()
-    apply(await api(path+'/end','POST',body),order)
-    setEndAction(null)
   }
 
   const remaining = snap ? snap.remaining_ms - (snap.running && !network ? Math.max(0,time-snap.received) : 0) : 0
   useEffect(() => {
-    if (turn?.status === 'READY' && snap.running && remaining <= 0 && !network && !busy &&
-        (recording || recorder.current || turn.next_part || !snap.voice && answer.trim())) task(finish)
-  },[remaining,recording,busy,turn?.status])
+    const deadlineLeft = snap?.live_interview ? snap.hard_remaining_ms - (time-snap.received) : remaining
+    if (!snap?.voice || !snap.running || deadlineLeft > 0 || !recording || !recorder.current || capturePending.current) return
+    automaticFinish(recorder.current,turn)
+  },[remaining,recording,time])
+
+  async function endViva(action) {
+    microphoneEnabled(false)
+    const order = Date.now()
+    try {
+      apply(await api(path+'/end','POST',{action}),order)
+      setEndAction(null)
+    } catch (failure) {
+      if (captureListening.current && document.fullscreenElement) microphoneEnabled(true)
+      throw failure
+    }
+  }
+
+  const reviewing = turn?.status === 'REVIEW'
+  const reviewingMs = Math.max(0,(turn?.review_ms || 0)-(snap ? time-snap.received : 0))
+  const phase = snap?.state === 'PAUSED' || network ? 'paused' : speaking ? 'speaking' :
+    reviewing ? 'reviewing' : ['TRANSCRIBE','GRADE','SCORED'].includes(turn?.status) ? 'processing' :
+    ['QUESTION','TTS','TRANSLATE'].includes(turn?.status) ? 'generating' :
+    LIVE.includes(snap?.state) && snap.running && turn?.status === 'READY' && snap.voice && !muted ? 'listening' : 'idle'
+  const avatarState = phase === 'speaking' ? 'speaking' : phase === 'listening' ? 'listening' :
+    ['processing','generating'].includes(phase) ? 'thinking' : 'idle'
+  const statusLabel = {
+    paused:'Interview paused',speaking:'Examiner speaking',reviewing:'Review your answer',
+    processing:'Processing answer',generating:'Preparing next question',listening:recording ? 'Listening to your answer' : 'Listening',
+    idle:muted ? 'Microphone muted' : 'Ready',
+  }[phase]
 
   if (!snap) return <main className="exam-page"><Notice error>{error}</Notice><p>Opening the exam room…</p><a href="/classes">Back to classes</a></main>
   const setup = snap.state === 'SETUP'
@@ -360,90 +489,88 @@ export function ExamRoom({id}) {
         <h2>{snap.state === 'PAUSED' ? 'Attempt paused' : 'Return to fullscreen'}</h2>
         <button className="primary" disabled={busy || network} onClick={() => task(() => enter(false))}>Resume in fullscreen</button>
       </section>}
-      {turn && <section className="panel question">
-        <div className="examiner-heading">
-          <ExaminerAvatar speaking={speaking}/>
-          <div><p className="eyebrow">AI examiner · Question {turn.position}</p>
-            {turn.question && <h2>{turn.question}</h2>}
-          </div>
+      <section className="panel interview-stage" aria-label="AI examiner">
+        <div className="interview-agent">
+          <ExaminerAvatar state={avatarState} analyser={analyser} size={190}/>
+          <p className="interview-state" role="status">{statusLabel}</p>
         </div>
-        {snap.stalled && <><Notice error>The examiner is temporarily unavailable. Your saved work is safe.</Notice>
-          <button className="secondary" disabled={busy} onClick={() => task(async () => {await api(path+'/retry','POST'); refresh()})}>Retry examiner</button></>}
-        {!snap.stalled && stages[turn.status] && <p role="status">{stages[turn.status]}…</p>}
-        {turn.status === 'READY' && LIVE.includes(snap.state) && <>
-          {(audioBlocked || turn.audio_fallback) && <Notice>Audio playback is unavailable. You can read the question here.</Notice>}
-          {audioBlocked && <div className="actions"><button onClick={() => play(turn)}>Play question</button>
-            <button onClick={() => ready(turn.id)}>Continue with text</button></div>}
-          {reading && <p role="status">Playing question…</p>}
-          <Field label="Examiner language"><select value={turn.language} disabled={busy || recording || reading || !!turn.next_part || !snap.running}
-            onChange={event => task(async () => {
-              await api('/turns/'+turn.id+'/language','POST',{language:event.target.value}); refresh()
-            })}>{Object.entries(LANGUAGES).map(([code,label]) => <option key={code} value={code}>{label}</option>)}</select></Field>
-          {snap.voice ? <>
-            <Field label="Final answer text"><textarea rows={5} maxLength={6000} value={finalText}
-              placeholder="Your speech transcript will appear here. You can edit it at any time."
-              aria-describedby="transcription-mode" onChange={event => setEdited(event.target.value)}/></Field>
-            <p className="muted" id="transcription-mode">{edited !== null || turn.answer_draft != null
-              ? 'Your edits are kept. New speech appears in the speech transcript below.'
-              : 'Live speech recognition fills in your answer as you speak.'}</p>
-            {turn.recognition_unavailable && <Notice error>Speech recognition is temporarily unavailable. Recording continues and you can type your answer.</Notice>}
-            {(transcript || recording) && <details className="voice-transcript">
-              <summary>View speech transcript</summary>
-              <blockquote dir="auto">{transcript || 'Waiting for speech recognition…'}</blockquote>
-              {transcript && <button type="button" className="text-button" onClick={() => setEdited(transcript)}>Copy speech transcript to answer</button>}
-            </details>}
-            <div className="actions">
-              {recording ? <>
-                <span className="recording-status is-active"><span>Recording</span>
-                  <span aria-label="Recording duration">{clock(time-(recordStarted ?? time))}</span></span>
-                <button className="primary" disabled={busy} onClick={() => task(stopRecording)}>Stop and review</button>
-              </> : recorder.current ? <button className="secondary" disabled={busy || network || !snap.running}
-                onClick={() => task(stopRecording)}>Save recording for review</button> :
-                <button className={turn.next_part ? 'secondary' : 'primary'}
-                  disabled={busy || !snap.running || network || !document.fullscreenElement}
-                  onClick={() => task(startRecording)}>{turn.next_part ? 'Continue recording' : 'Start recording'}</button>}
-            </div>
-            {(!recording && (reviewOpen || turn.next_part > 0)) && <div className="voice-review">
-              {turn.next_part > 0 && <>
-                <span className="muted">Review your recording and final text before submitting.</span>
-                <audio controls preload="metadata" ref={answerPlayer} aria-label="Review your complete recording"
-                  src={'/api'+turnPath+'/answer-audio?v='+turn.recording_take+'-'+turn.next_part}/>
-                <div className="actions">
-                  <button className="primary" disabled={busy || network || !snap.running || !document.fullscreenElement}
-                    onClick={() => task(finish)}>Submit answer</button>
-                  <button className="text-button" disabled={busy || network || !snap.running}
-                    onClick={() => task(resetRecording)}>Discard and re-record</button>
-                </div>
-              </>}
-            </div>}
-          </> : <>
-            <Field label="Your answer"><textarea rows={5} maxLength={6000} value={answer}
-              onChange={event => setAnswer(event.target.value)}/></Field>
-            <button className="primary" disabled={busy || !snap.running || network || !document.fullscreenElement || !answer.trim()}
-              onClick={() => task(finish)}>Submit answer</button>
-          </>}
-        </>}
-      </section>}
-      <section className="end-viva" aria-label="End the viva early">
-        {!endAction ? <div className="actions">
-          <button className="text-button" disabled={busy || network} onClick={() => task(async () => {
-            if (snap.voice && recorder.current && LIVE.includes(snap.state)) await stopRecording()
-            setEndAction('submit')
-          })}>Submit viva early</button>
-          <button className="text-button" disabled={busy || network} onClick={() => setEndAction('give_up')}>Give up</button>
-        </div> : <div className="panel" role="group" aria-label="Confirm ending the viva">
-          <h2>{endAction === 'submit' ? 'Submit the viva now?' : 'Give up on this viva?'}</h2>
-          <p>{endAction === 'submit' ? 'Your saved answers and current answer will be sent for assessment. You cannot resume after submitting.'
-            : 'Your submitted answers will be kept. Your current unsubmitted recording and edits will be discarded.'}</p>
-          <div className="actions">
-            <button className="primary" disabled={busy || network} onClick={() => task(() => endViva(endAction))}>
-              {endAction === 'submit' ? 'Submit viva' : 'Confirm giving up'}</button>
-            <button className="text-button" disabled={busy} onClick={() => setEndAction(null)}>Keep working</button>
-          </div>
+        {turn?.question && <div className="interview-question">
+          <p className="eyebrow">Question {turn.position}</p>
+          <h2>{turn.question}</h2>
         </div>}
+        {snap.stalled && <><Notice error>The examiner is temporarily unavailable. Your saved work is safe.</Notice>
+          <button className="secondary" disabled={busy} onClick={() => task(async () => {
+            await api(path+'/retry','POST'); refresh()
+          })}>Retry examiner</button></>}
+        {audioBlocked && <div className="actions">
+          <button onClick={() => play(turn)}>Play question</button>
+          <button onClick={() => ready(turn.id)}>Read question instead</button>
+        </div>}
+        {!audioBlocked && turn?.audio_fallback && <Notice>Question audio is unavailable. Read the question above.</Notice>}
+      </section>
+      <section className="panel interview-controls" aria-label="Your answer and interview controls">
+        <div className="interview-toolbar">
+          {snap.voice && <button type="button" className="secondary" disabled={busy || network || !LIVE.includes(snap.state)}
+            onClick={() => task(toggleMute)}>{muted ? 'Unmute microphone' : 'Mute microphone'}</button>}
+          {recording && <span className="recording-status is-active">Recording
+            <span aria-label="Recording duration">{clock(time-(recordStarted ?? time))}</span></span>}
+          {turn?.status === 'READY' && <Field label="Examiner language"><select value={turn.language}
+            disabled={busy || recording || reading || !!turn.next_part || !snap.running}
+            onChange={event => task(async () => {
+              if (recorder.current) {
+                microphoneEnabled(false)
+                recorder.current.cancel()
+                recorder.current = null
+                captureListening.current = false
+                await api(turnPath+'/recording/stop'+takeQuery,'POST')
+              }
+              await api(turnPath+'/language','POST',{language:event.target.value})
+              refresh()
+            })}>{Object.entries(LANGUAGES).map(([code,label]) => <option key={code} value={code}>{label}</option>)}</select></Field>}
+        </div>
+        <Notice error>{micError}</Notice>
+        {snap.voice && (turn?.status === 'READY' || reviewing) && LIVE.includes(snap.state) && <>
+          <Field label="Answer transcript"><textarea rows={3} maxLength={6000} value={finalText}
+            placeholder="Your words will appear here as you speak."
+            aria-describedby="transcription-mode" onChange={event => setEdited(event.target.value)}/></Field>
+          <p className="muted" id="transcription-mode">{reviewing
+            ? 'Correct any mistakes here. The next question starts automatically in '+clock(reviewingMs)+'.'
+            : edited !== null || turn.answer_draft != null ? 'Your corrections are kept. New speech appears in the original transcript.'
+            : 'Speak naturally. A short pause ends your answer.'}</p>
+          {turn.recognition_unavailable && <Notice error>Speech recognition is unavailable. You can type corrections here. Your audio stays recorded.</Notice>}
+          {transcript && <details className="voice-transcript"><summary>Original speech transcript</summary>
+            <blockquote dir="auto">{transcript}</blockquote>
+            <button type="button" className="text-button" onClick={() => setEdited(transcript)}>Copy original transcript</button>
+          </details>}
+          {reviewing && turn.has_answer_audio && <audio className="interview-playback" controls preload="metadata"
+            aria-label="Replay this answer" src={'/api'+turnPath+'/answer-audio'}/>}
+        </>}
+        {!snap.voice && turn?.status === 'READY' && LIVE.includes(snap.state) && <>
+          <Field label="Your answer"><textarea rows={4} maxLength={6000} value={answer}
+            onChange={event => setAnswer(event.target.value)}/></Field>
+          <button className="primary" disabled={busy || !snap.running || network || !answer.trim()}
+            onClick={() => task(async () => {await api(turnPath+'/finish','POST',{answer}); refresh()})}>Send answer</button>
+        </>}
+        <div className="end-viva">
+          {!endAction ? <button className="text-button" disabled={busy || network} onClick={() => setEndAction('give_up')}>Give up</button> :
+            <div className="interview-confirm" role="group" aria-label="Confirm giving up">
+              <h2>Give up on this interview?</h2>
+              <p>Completed answers will be kept. Any answer you are still recording will be discarded.</p>
+              <div className="actions">
+                <button className="primary" disabled={busy || network} onClick={() => task(() => endViva('give_up'))}>Confirm giving up</button>
+                <button className="text-button" disabled={busy} onClick={() => setEndAction(null)}>Keep going</button>
+              </div>
+            </div>}
+        </div>
       </section>
     </>}
-    {!setup && !active && <section className="panel">
+    {snap.state === 'AWAITING_END' && <section className="panel">
+      <h2>{snap.reason === 'focus_limit' ? 'Interview closed' : 'Interview complete'}</h2>
+      <p>{snap.reason === 'focus_limit' ? 'The focus limit was reached. End the interview to send your saved answers.'
+        : 'End the interview when you are ready to send your saved answers for teacher review.'}</p>
+      <button className="primary" disabled={busy || network} onClick={() => task(() => endViva('complete'))}>End interview</button>
+    </section>}
+    {!setup && !active && snap.state !== 'AWAITING_END' && <section className="panel">
       <h2>{snap.state === 'FINALIZED' ? 'Final mark' : snap.state === 'INTERRUPTED' ? 'Attempt interrupted' :
         snap.reason === 'focus_limit' ? 'Exam terminated' : snap.reason === 'gave_up' ? 'Viva ended' : 'Exam submitted'}</h2>
       {snap.state === 'FINALIZED' ? <p className="score">{snap.final_mark} / 100</p> :

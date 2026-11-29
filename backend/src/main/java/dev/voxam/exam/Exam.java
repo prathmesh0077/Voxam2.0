@@ -85,9 +85,9 @@ public class Exam {
                 if (!attempt.get("state").equals("SETUP")) return snapshot(attempt);
                 if (!Boolean.TRUE.equals(attempt.get("accepting"))) throw conflict("The evaluation window has closed.");
                 db.sql("""
-                    update attempt set state='IN_PROGRESS', voice=?, consent_version='pilot-v1', heartbeat_at=?
+                    update attempt set state='IN_PROGRESS', voice=?, live_interview=?, consent_version='pilot-v1', heartbeat_at=?
                     where id=?
-                    """).params(voice,now(),id).update();
+                    """).params(voice,voice && Boolean.TRUE.equals(body.get("liveInterview")),now(),id).update();
                 nextTurn(attempt);
                 return snapshot(owned(id,student,true));
             });
@@ -119,6 +119,15 @@ public class Exam {
                     update attempt set state=phase, paused_at=null, heartbeat_at=?,clock_at=null,
                     stalled=false,retry_at=null where id=?
                     """).params(now(),id).update();
+                long reviewResumed = now();
+                db.sql("""
+                    update turn set review_until=greatest(review_until,?),review_limit=greatest(review_limit,?)
+                    where attempt_id=? and status='REVIEW'
+                    """).params(reviewResumed+REVIEW_MS,reviewResumed+REVIEW_MS,id).update();
+            }
+            if (Boolean.TRUE.equals(body.get("liveInterview")) && Boolean.TRUE.equals(attempt.get("voice"))) {
+                db.sql("update attempt set live_interview=true where id=? and state in ('IN_PROGRESS','EXTENDED')")
+                    .param(id).update();
             }
             return snapshot(owned(id,student,true));
         });
@@ -175,15 +184,16 @@ public class Exam {
     }
 
     @PostMapping("/turns/{id}/recording/start")
-    void record(@PathVariable long id,HttpServletRequest request) {
+    Map<String,Integer> record(@PathVariable long id,HttpServletRequest request) {
         var student = user(request,"STUDENT");
-        tx.executeWithoutResult(status -> {
+        return tx.execute(status -> {
             var attempt = turnOwner(id,student);
             if (!LIVE.contains(attempt.get("state")) || attempt.get("clock_at") == null
                 || !Boolean.TRUE.equals(attempt.get("voice")) || !current(id,attempt).get("status").equals("READY")) {
                 throw conflict("This question is not ready for recording.");
             }
             db.sql("update turn set recording=true where id=?").param(id).update();
+            return Map.of("next_part",nextPart(id));
         });
     }
 
@@ -211,7 +221,7 @@ public class Exam {
             if (Objects.equals(turn.get("recording_take"),take)) {
                 audio.discardParts(id);
                 db.sql("""
-                    update turn set recording=false, recording_take=recording_take+1, answer_text=null, stt_retry_at=null
+                    update turn set recording=false, recording_take=recording_take+1, answer_text=null, stt_retry_at=null, last_audio_at=null
                     where id=?
                     """).param(id).update();
             }
@@ -227,8 +237,11 @@ public class Exam {
             var attempt = turnOwner(id,student);
             var turn = latest(attempt);
             if (LIVE.contains(attempt.get("state")) && Objects.equals(turn.get("id"),id)
-                && "READY".equals(turn.get("status")) && Objects.equals(turn.get("recording_take"),take)) {
-                db.sql("update turn set answer_text=? where id=?").params(text,id).update();
+                && Set.of("READY","REVIEW").contains(turn.get("status")) && Objects.equals(turn.get("recording_take"),take)) {
+                db.sql("""
+                    update turn set answer_text=?, review_until=case when review_until is not null
+                      then least(review_limit,greatest(review_until,?)) end where id=?
+                    """).params(text,now()+REVIEW_MS,id).update();
             }
         });
     }
@@ -254,13 +267,14 @@ public class Exam {
                 || !Boolean.TRUE.equals(turn.get("recording")) || attempt.get("clock_at") == null) {
                 throw conflict("Recording has stopped.");
             }
-            long available = deadline(attempt) - elapsed(attempt,now());
+            long available = answerDeadline(attempt,turn,now()) - elapsed(attempt,now());
             if (available < -1500) throw conflict("Recording has stopped.");
             int expected = nextPart(id);
             if (sequence != expected) throw conflict("Send recording parts in order.");
             String key = audio.store(wav);
             db.sql("insert into audio_part(turn_id,sequence,storage_key,digest) values (?,?,?,?)")
                 .params(id,sequence,key,digest(wav)).update();
+            db.sql("update turn set last_audio_at=? where id=?").params(now(),id).update();
         });
     }
 
@@ -289,14 +303,25 @@ public class Exam {
         });
     }
 
+    static final long REVIEW_MS = 8000;
+    static final long REVIEW_LIMIT_MS = 45000;
+
     @PostMapping("/attempts/{id}/end")
     Map<String,Object> end(@PathVariable long id,@RequestBody Map<String,Object> body,HttpServletRequest request) {
         var student = user(request,"STUDENT");
         String action = field(body,"action",10);
-        if (!Set.of("submit","give_up").contains(action)) throw bad("Choose whether to submit or give up.");
+        if (!Set.of("submit","give_up","complete").contains(action)) throw bad("Choose whether to submit or give up.");
         return tx.execute(status -> {
             var attempt = owned(id,student,true);
+            if ("AWAITING_END".equals(attempt.get("state")) && "complete".equals(action)) {
+                db.sql("update attempt set state='EVALUATED',version=version+1 where id=?").param(id).update();
+                return snapshot(owned(id,student,true));
+            }
+            if ("complete".equals(action)) return snapshot(attempt);
             if (!LIVE.contains(attempt.get("state")) && !"PAUSED".equals(attempt.get("state"))) return snapshot(attempt);
+            if (Boolean.TRUE.equals(attempt.get("live_interview")) && "submit".equals(action)) {
+                throw conflict("Use Give up to leave an interview before its questions are complete.");
+            }
             var turn = latest(attempt);
             if ("READY".equals(turn.get("status"))) {
                 long turnId = (Long)turn.get("id");
@@ -363,7 +388,12 @@ public class Exam {
                     .params(attempt.get("id"),token(16)).update();
                 return;
             }
-            if (attempt.get("clock_at") != null && elapsed(attempt,time) >= deadline(attempt) + 1200) {
+            var current = latest(attempt);
+            if ("REVIEW".equals(current.get("status")) && time >= (Long)current.get("review_until")) {
+                db.sql("update turn set status='GRADE',answer_submitted_at=now() where id=?")
+                    .param(current.get("id")).update();
+            }
+            if (attempt.get("clock_at") != null && elapsed(attempt,time) >= answerDeadline(attempt,current,time) + 1200) {
                 stopClock(attempt,time);
                 var turn = latest(attempt);
                 if (!turn.isEmpty() && nextPart((Long) turn.get("id")) > 0) {
@@ -387,13 +417,18 @@ public class Exam {
         long id = (Long) attempt.get("id");
         String state = (String) attempt.get("state");
         if (state.equals("CLOSING")) {
-            db.sql("update attempt set state='EVALUATED',version=version+1 where id=?").param(id).update();
+            String complete = Boolean.TRUE.equals(attempt.get("live_interview")) && "focus_limit".equals(attempt.get("reason"))
+                ? "AWAITING_END" : "EVALUATED";
+            db.sql("update attempt set state=?,version=version+1 where id=?").params(complete,id).update();
             return;
         }
         String next = ExamRules.next(state,(Long) attempt.get("elapsed_ms"),score(id),(Integer) attempt.get("pass_mark"),
             (Integer) attempt.get("initial_seconds"),(Integer) attempt.get("cap_seconds"));
         if (next.equals("EVALUATED")) {
-            close(attempt, (Long)attempt.get("elapsed_ms") >= (Integer)attempt.get("cap_seconds") * 1000L ? "time_limit" : "threshold");
+            String reason = (Long)attempt.get("elapsed_ms") >= (Integer)attempt.get("cap_seconds") * 1000L ? "time_limit" : "threshold";
+            if (Boolean.TRUE.equals(attempt.get("live_interview"))) {
+                db.sql("update attempt set state='AWAITING_END',reason=?,clock_at=null where id=?").params(reason,id).update();
+            } else close(attempt,reason);
             return;
         }
         db.sql("update attempt set state=?,phase=? where id=?").params(next,next,id).update();
@@ -407,7 +442,10 @@ public class Exam {
         stopClock(attempt,now());
         var turn = latest(attempt);
         String next = "EVALUATED";
-        if (!turn.isEmpty() && !Set.of("SCORED","SKIPPED").contains(turn.get("status"))) {
+        if ("REVIEW".equals(turn.get("status"))) {
+            db.sql("update turn set status='GRADE',answer_submitted_at=now() where id=?").param(turn.get("id")).update();
+            next = "CLOSING";
+        } else if (!turn.isEmpty() && !Set.of("SCORED","SKIPPED").contains(turn.get("status"))) {
             boolean processing = Set.of("TRANSCRIBE","GRADE").contains(turn.get("status"));
             boolean recorded = nextPart((Long)turn.get("id")) > 0;
             boolean typed = turn.get("answer_text") instanceof String answer && !answer.isBlank();
@@ -416,6 +454,9 @@ public class Exam {
                 db.sql("update turn set status=?,recording=false where id=?")
                     .params(recorded ? "TRANSCRIBE" : typed ? "GRADE" : "SKIPPED",turn.get("id")).update();
             }
+        }
+        if ("EVALUATED".equals(next) && "focus_limit".equals(reason) && Boolean.TRUE.equals(attempt.get("live_interview"))) {
+            next = "AWAITING_END";
         }
         db.sql("update attempt set state=?,reason=?,version=version+1 where id=?").params(next,reason,id).update();
     }
@@ -436,8 +477,21 @@ public class Exam {
             int last = prior.isEmpty() ? difficulty : (Integer)prior.get("difficulty");
             difficulty = Math.max((Integer)attempt.get("difficulty_floor"),last - 1);
         }
+        boolean clarify = Boolean.TRUE.equals(attempt.get("live_interview")) && clarificationRequested(prior);
         db.sql("insert into turn(attempt_id,position,criterion_id,difficulty,language) values (?,?,?,?,?)")
-            .params(id,position,criterion.get("id"),difficulty,prior.isEmpty() ? "en-IN" : prior.get("language")).update();
+            .params(id,position,clarify ? prior.get("criterion_id") : criterion.get("id"),
+                clarify ? prior.get("difficulty") : difficulty,prior.isEmpty() ? "en-IN" : prior.get("language")).update();
+    }
+
+    private static final java.util.regex.Pattern CLARIFICATION = java.util.regex.Pattern.compile(
+        "^(?:please )?(?:(?:can|could|would|will) you )?(?:please )?"
+        + "(?:repeat|rephrase|clarify|explain|say) (?:that|it|(?:the|your|this) question)"
+        + "(?: again)?(?: please)?[.!?]*$",
+        java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    static boolean clarificationRequested(Map<String,Object> turn) {
+        String response = Objects.toString(turn.get("answer_text"),Objects.toString(turn.get("transcript"),""));
+        return response.length() < 100 && CLARIFICATION.matcher(response.strip()).matches();
     }
 
     int score(long id) {
@@ -482,11 +536,14 @@ public class Exam {
 
     private Map<String,Object> snapshot(Map<String,Object> attempt) {
         var result = new LinkedHashMap<String,Object>();
-        for (String key : List.of("id","title","state","reason","incidents","voice","final_mark","stalled")) result.put(key,attempt.get(key));
+        for (String key : List.of("id","title","state","reason","incidents","voice","final_mark","stalled","live_interview")) result.put(key,attempt.get(key));
         result.put("text_rehearsal",textRehearsal);
         result.put("running",attempt.get("clock_at") != null);
-        result.put("remaining_ms",Math.max(0,deadline(attempt)-elapsed(attempt,now())));
         var turn = latest(attempt);
+        long time = now();
+        long limit = elapsed(attempt,time) >= deadline(attempt) ? answerDeadline(attempt,turn,time) : deadline(attempt);
+        result.put("remaining_ms",Math.max(0,limit-elapsed(attempt,time)));
+        result.put("hard_remaining_ms",Math.max(0,hardDeadline(attempt)-elapsed(attempt,time)));
         if (!turn.isEmpty()) {
             var visible = new LinkedHashMap<String,Object>();
             for (String key : List.of("id","position","question","language","status","audio_fallback","recording")) visible.put(key,turn.get(key));
@@ -501,6 +558,13 @@ public class Exam {
                       filter (where transcript<>''),6000),'') from audio_part where turn_id=?
                     """).param(turn.get("id")).query(String.class).single());
             }
+            if ("REVIEW".equals(turn.get("status"))) {
+                visible.put("answer_draft",turn.get("answer_text"));
+                visible.put("live_transcript",turn.get("transcript"));
+                visible.put("recognition_unavailable",turn.get("stt_incomplete"));
+                visible.put("review_ms",Math.max(0,(Long)turn.get("review_until")-now()));
+                visible.put("has_answer_audio",turn.get("answer_audio_key") != null);
+            }
             result.put("turn",visible);
         }
         return result;
@@ -508,7 +572,7 @@ public class Exam {
 
     private void stopClock(Map<String,Object> attempt,long time) {
         db.sql("update attempt set elapsed_ms=?,clock_at=null where id=?")
-            .params(Math.min(deadline(attempt),elapsed(attempt,time)),attempt.get("id")).update();
+            .params(Math.min(Boolean.TRUE.equals(attempt.get("live_interview")) ? hardDeadline(attempt) : deadline(attempt),elapsed(attempt,time)),attempt.get("id")).update();
     }
 
     private long elapsed(Map<String,Object> attempt,long time) {
@@ -518,6 +582,16 @@ public class Exam {
     private long deadline(Map<String,Object> attempt) {
         return ("EXTENDED".equals(attempt.get("phase")) ? (Integer)attempt.get("cap_seconds")
             : (Integer)attempt.get("initial_seconds")) * 1000L;
+    }
+
+    private long hardDeadline(Map<String,Object> attempt) {
+        return (Integer)attempt.get("cap_seconds")*1000L;
+    }
+
+    private long answerDeadline(Map<String,Object> attempt,Map<String,Object> turn,long time) {
+        return Boolean.TRUE.equals(attempt.get("live_interview")) && Boolean.TRUE.equals(turn.get("recording"))
+            && turn.get("last_audio_at") instanceof Long last && time-last < 2600
+            ? hardDeadline(attempt) : deadline(attempt);
     }
 
     static long now() { return System.currentTimeMillis(); }

@@ -105,9 +105,9 @@ pre, blockquote { background: var(--surface-muted); border-radius: var(--radius)
 .review-summary { display: flex; flex-wrap: wrap; gap: 2rem; }
 .score { color: var(--primary); font-size: 2.2rem; font-weight: 700; }
 .timer { border-radius: var(--full); background: var(--mist); color: var(--on-mist); font-size: 1.6rem; font-weight: 700; padding: .42rem 1.1rem; font-variant-numeric: tabular-nums; }
-.exam-page { max-width: 900px; margin: 0 auto; padding: clamp(18px, 4vw, 48px); }
+.exam-page { max-width: 1070px; margin: 0 auto; padding: clamp(16px, 3vw, 40px); }
 .exam-page > header { margin-bottom: 1rem; }
-.exam-page .question h2 { max-width: 65ch; }
+.exam-page h1 { font-size: clamp(2.3rem, 5vw, 4rem); }
 audio { max-width: 100%; }
 .welcome { min-height: 100dvh; display: grid; grid-template-columns: 1.15fr 1fr; }
 .welcome-art { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; padding: clamp(26px, 6vw, 92px); background: var(--forest); color: var(--art-ink); min-width: 0; }
@@ -238,32 +238,56 @@ audio { max-width: 100%; }
   .account-facts div { grid-template-columns: 1fr; }
 }
 
-.examiner-heading { display: flex; align-items: center; gap: clamp(14px, 3vw, 25px); margin-bottom: 1rem; }
-.examiner-heading h2 { margin-bottom: 0; }
-.examiner-avatar { flex: 0 0 clamp(70px, 14vw, 112px); }
-.examiner-avatar svg { display: block; width: 100%; }
-.robot-halo { fill: var(--mist); }
-.robot-shell { fill: var(--sage-banner); stroke: var(--primary); stroke-width: 2; }
-.robot-ear { fill: var(--primary); }
-.robot-screen { fill: var(--surface); }
-.robot-eyes, .robot-mouth { fill: var(--primary); }
-.robot-signal { fill: var(--primary); opacity: .65; }
-.robot-outline, .robot-smile { stroke: var(--primary); stroke-width: 2.5; stroke-linecap: round; }
-.robot-eyes, .robot-mouth { transform-box: fill-box; transform-origin: center; }
-.robot-mouth { display: none; }
-.is-speaking .robot-smile { display: none; }
-.is-speaking .robot-mouth { display: initial; }
-@media (prefers-reduced-motion: no-preference) {
-  .robot-eyes { animation: robot-blink 5.8s infinite; }
-  .is-speaking .robot-mouth { animation: robot-speech .34s cubic-bezier(.4,0,.6,1) infinite alternate; }
+.interview-stage { display: grid; justify-items: center; gap: clamp(12px, 2vw, 22px); padding: clamp(18px, 3vw, 34px); }
+.interview-agent { display: grid; justify-items: center; gap: .55rem; }
+.interview-agent .voice-agent { width: clamp(110px, 18vw, 184px); height: auto; }
+.interview-state { margin: 0; font-weight: 600; text-align: center; }
+.interview-question {
+  box-sizing: border-box;
+  width: min(100%, 760px);
+  padding: clamp(14px, 2.5vw, 23px);
+  background: var(--surface-muted);
+  border-radius: var(--radius);
+  text-align: center;
 }
-@keyframes robot-blink { 0%, 91%, 100% { transform: scaleY(1); } 94%, 96% { transform: scaleY(.12); } }
-@keyframes robot-speech { from { transform: scaleY(.27) scaleX(1.08); } to { transform: scaleY(1.1) scaleX(.85); } }
-.voice-review { display: grid; gap: .65rem; margin-block: .9rem; }
-.voice-review audio { display: block; width: min(100%, 410px); }
+.interview-question h2 { margin: .25rem 0 0; max-width: 64ch; font-size: clamp(1.15rem, 2.7vw, 1.75rem); }
+.interview-controls { display: grid; gap: .7rem; }
+.interview-controls .field { margin: 0; }
+.interview-controls p, .interview-controls details { margin: 0; }
+.interview-toolbar { display: flex; align-items: end; flex-wrap: wrap; gap: .6rem 1rem; }
+.interview-toolbar .field { width: min(100%, 235px); }
+.interview-toolbar .recording-status { align-self: center; }
+.interview-playback, .answer-playback audio { display: block; width: min(100%, 430px); height: 42px; }
 .voice-transcript summary { cursor: pointer; color: var(--primary); }
-.recording-status { display: inline-flex; align-items: center; gap: .55rem; font-weight: 500; font-variant-numeric: tabular-nums; }
-.recording-status::before { content: ''; flex: 0 0 10px; height: 10px; border-radius: 50%; background: currentColor; }
+.recording-status { display: inline-flex; align-items: center; gap: .5rem; font-weight: 500; font-variant-numeric: tabular-nums; }
+.recording-status::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
 .recording-status.is-active { color: var(--error); }
-.end-viva { margin-top: .8rem; }
-.end-viva [role="group"] { margin-top: .6rem; }
+.end-viva { padding-top: .55rem; border-top: 1px solid var(--line); }
+.interview-confirm { display: grid; gap: .5rem; }
+.interview-confirm .actions { margin: 0; }
+.review-title { margin: 0 0 .45rem; font-size: clamp(1.4rem, 3vw, 2.15rem); font-weight: 650; }
+.mark-history { margin-top: 1.35rem; }
+.answer-playback { display: grid; gap: .45rem; margin: .8rem 0; }
+.answer-playback p { margin: 0; }
+.voice-agent { display: block; overflow: visible; }
+.agent-eyes, .agent-mouth { transform-box: fill-box; transform-origin: center; }
+.agent-gaze { transition: transform .28s ease; }
+.agent-mouth { transform: scaleX(var(--mouth-x, .64)) scaleY(var(--mouth-y, .21)); transition: transform .22s ease-out; }
+.voice-agent[data-state="listening"] .agent-gaze { transform: translate(0, 1.5px); }
+.voice-agent[data-state="thinking"] .agent-gaze { transform: translate(3px, -3px); }
+.voice-agent[data-state="speaking"] .agent-mouth { transform: scaleX(var(--mouth-x, .95)) scaleY(var(--mouth-y, .7)); transition: transform .04s linear; }
+@media (prefers-reduced-motion: no-preference) {
+  .voice-agent { animation: agent-float 5.8s ease-in-out infinite; }
+  .agent-eyes { animation: agent-blink 5.6s ease-in-out infinite; }
+  .voice-agent[data-state="listening"] .agent-gaze { animation: agent-listening 4s ease-in-out infinite; }
+  .voice-agent[data-state="thinking"] .agent-cloud { animation: agent-pulse 2.3s ease-in-out infinite; }
+  .voice-agent[data-state="speaking"][data-analyser="false"] .agent-mouth { animation: agent-voice .32s ease-in-out infinite alternate; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-gaze, .agent-mouth { transition: none; }
+}
+@keyframes agent-float { 0%, 100% { translate: 0 0; } 50% { translate: 0 -3px; } }
+@keyframes agent-blink { 0%, 91%, 100% { scale: 1 1; } 94%, 96% { scale: 1 .12; } }
+@keyframes agent-listening { 0%, 100% { translate: 0 0; } 50% { translate: 1.8px 0; } }
+@keyframes agent-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .84; } }
+@keyframes agent-voice { from { transform: scale(.88,.26); } to { transform: scale(1.14,.94); } }

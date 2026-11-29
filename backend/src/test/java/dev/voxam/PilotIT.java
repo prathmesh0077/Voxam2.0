@@ -208,6 +208,48 @@ class PilotIT {
         var gaveUp = second.call("POST",attemptToLeave+"/end",Map.of("action","give_up"),200);
         assertEquals("gave_up",gaveUp.path("reason").asText());
         assertEquals("EVALUATED",gaveUp.path("state").asText());
+
+        long liveEval = teacher.call("POST","/classes/"+classId+"/evaluations",settings,200).path("id").asLong();
+        teacher.call("POST","/evaluations/"+liveEval+"/publish",null,200);
+        String interview = prepare(second,liveEval);
+        var live = second.call("POST",interview+"/start",Map.of(
+            "consent",true,"fullscreen",true,"voice",true,"devices",true,"liveInterview",true),200);
+        assertTrue(live.path("live_interview").asBoolean());
+        second.call("POST",interview+"/end",Map.of("action","submit"),409);
+        long priorTurn = 0;
+        for (int position=1;position<=2;position++) {
+            int expected = position;
+            var view = waitFor(second,interview,body -> "READY".equals(body.path("turn").path("status").asText())
+                && body.path("turn").path("position").asInt()==expected);
+            long question = view.path("turn").path("id").asLong();
+            assertNotEquals(priorTurn,question);
+            priorTurn = question;
+            String questionPath = "/turns/"+question;
+            second.call("POST",questionPath+"/ready",null,200);
+            second.call("POST",questionPath+"/recording/start",null,200);
+            ByteBuffer.wrap(audio).order(ByteOrder.LITTLE_ENDIAN).putShort(44,(short)position);
+            second.wav(questionPath+"/audio-parts/0",audio);
+            if (position==2) {
+                db.sql("update attempt set elapsed_ms=60000 where id=?").param(live.path("id").asLong()).update();
+            }
+            second.call("POST",questionPath+"/finish",Map.of("take",0),200);
+            var correction = waitFor(second,interview,body -> "REVIEW".equals(body.path("turn").path("status").asText()));
+            assertTrue(correction.path("turn").path("has_answer_audio").asBoolean());
+            second.call("PUT",questionPath+"/draft?take=0",Map.of("answer",edited+" Answer "+position),200);
+            db.sql("update turn set review_until=0 where id=?").param(question).update();
+            second.call("POST",interview+"/heartbeat",null,200);
+        }
+        waitFor(second,interview,body -> "AWAITING_END".equals(body.path("state").asText()));
+        teacher.call("GET",interview+"/review",null,409);
+        assertEquals("EVALUATED",second.call("POST",interview+"/end",Map.of("action","complete"),200).path("state").asText());
+        var interviewReview = teacher.call("GET",interview+"/review",null,200).path("turns");
+        assertEquals(2,interviewReview.size());
+        assertNotEquals(interviewReview.get(0).path("answer_id").asText(),interviewReview.get(1).path("answer_id").asText());
+        for (var item : interviewReview) {
+            assertFalse(item.path("answer_submitted_at").asText().isBlank());
+            assertTrue(item.path("answer_text").asText().startsWith(edited));
+            assertEquals(1,item.path("audio_count").asInt());
+        }
     }
 
     private JsonNode waitFor(Client client,String path,Predicate<JsonNode> ready) throws Exception {

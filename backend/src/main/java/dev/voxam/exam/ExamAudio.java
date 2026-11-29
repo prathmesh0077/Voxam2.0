@@ -127,16 +127,20 @@ public class ExamAudio {
         return ResponseEntity.ok().contentType(WAV).contentLength(length).body(response);
     }
 
-    String consolidate(long turn) throws IOException {
+    record Recording(String key, long durationMs) {}
+
+    Recording consolidate(long turn) throws IOException {
         var parts = parts(turn);
         if (parts.isEmpty()) return null;
         String key = token(20);
         afterTransaction(List.of(key),TransactionSynchronization.STATUS_ROLLED_BACK);
+        byte[] header = header(parts);
         try (var output = Files.newOutputStream(files.path(key),StandardOpenOption.CREATE_NEW)) {
-            writeWave(output,parts,header(parts));
+            writeWave(output,parts,header);
         }
         discardParts(turn);
-        return key;
+        long bytes = Integer.toUnsignedLong(ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN).getInt(40));
+        return new Recording(key,bytes*1000/32000);
     }
 
     void discardParts(long turn) {

@@ -16,41 +16,64 @@ export function wav(samples) {
 }
 
 export class Recorder {
-  static async open(upload,onInterrupted) {
-    const stream = await navigator.mediaDevices.getUserMedia({audio:{channelCount:1},video:false})
+  static async open(upload,onInterrupted,{stream:provided,activity} = {}) {
+    const stream = provided ?? await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,
+      noiseSuppression:true,autoGainControl:true},video:false})
     const context = new AudioContext({sampleRate:16000})
     try {
       await context.audioWorklet.addModule(workletUrl)
-      const node = new AudioWorkletNode(context,'voxam-pcm')
+      const node = new AudioWorkletNode(context,'voxam-pcm',{processorOptions:{frameSize:activity ? 320 : 16000}})
       const source = context.createMediaStreamSource(stream)
       const silent = context.createGain()
       silent.gain.value = 0
       node.connect(silent).connect(context.destination)
-      const recorder = new Recorder(stream,context,source,node,upload)
-      for (const track of stream.getAudioTracks()) track.addEventListener('ended', () => onInterrupted?.())
+      const recorder = new Recorder(stream,context,source,node,upload,activity,!provided)
+      if (!provided) for (const track of stream.getAudioTracks()) track.addEventListener('ended', () => onInterrupted?.())
       await context.resume()
       return recorder
     } catch (error) {
-      stream.getTracks().forEach(track => track.stop())
+      if (!provided) stream.getTracks().forEach(track => track.stop())
       await context.close()
       throw error
     }
   }
 
-  constructor(stream,context,source,node,upload) {
+  constructor(stream,context,source,node,upload,activity,ownsStream) {
     this.stream = stream
     this.context = context
     this.source = source
     this.node = node
     this.upload = upload
     this.queue = []
+    this.ownsStream = ownsStream
+    this.frame = new Float32Array(16000)
+    this.frameSize = 0
     node.port.onmessage = ({data}) => {
       if (data.samples?.length) {
-        this.queue.push(wav(data.samples))
-        this.drain().catch(() => {})
+        for (const samples of activity ? activity.push(data.samples) : [data.samples]) this.append(samples)
       }
-      if (data.flushed) this.resolveFlush?.()
+      if (data.flushed) {
+        this.flushFrame()
+        this.resolveFlush?.()
+      }
     }
+  }
+
+  append(samples) {
+    for (let offset=0;offset<samples.length;) {
+      const count = Math.min(samples.length-offset,this.frame.length-this.frameSize)
+      this.frame.set(samples.subarray(offset,offset+count),this.frameSize)
+      this.frameSize += count
+      offset += count
+      if (this.frameSize === this.frame.length) this.flushFrame()
+    }
+  }
+
+  flushFrame() {
+    if (!this.frameSize) return
+    this.queue.push(wav(this.frame.subarray(0,this.frameSize)))
+    this.frameSize = 0
+    this.drain().catch(() => {})
   }
 
   start() {this.source.connect(this.node)}
@@ -83,14 +106,14 @@ export class Recorder {
           this.node.port.postMessage('flush')
         })
       } finally {
-        this.stream.getTracks().forEach(track => track.stop())
+        if (this.ownsStream) this.stream.getTracks().forEach(track => track.stop())
         await this.context.close()
       }
     }
   }
 
   cancel() {
-    this.stream.getTracks().forEach(track => track.stop())
+    if (this.ownsStream) this.stream.getTracks().forEach(track => track.stop())
     this.node.port.onmessage = null
     this.queue = []
     if (this.context.state !== 'closed') this.context.close().catch(() => {})
