@@ -3,6 +3,7 @@ import {api, date, readable} from './api'
 import {Field, Form, Notice, useResource} from './main'
 import {Review, Roster} from './review'
 import {Avatar} from './profile'
+import {ClassColorPicker, classColorStyle} from './class-colors'
 
 export function Classroom({id,user}) {
   const teacher = user.role === 'TEACHER'
@@ -15,8 +16,9 @@ export function Classroom({id,user}) {
   const [picker, setPicker] = useState(null)
   const [stopping, setStopping] = useState(null)
   const [infoId, setInfoId] = useState(null)
+  const [customizing, setCustomizing] = useState(false)
   const refresh = () => setRevision(value => value + 1)
-  const classroom = useResource(() => api('/classes/'+id),[id])
+  const classroom = useResource(() => api('/classes/'+id),[id,revision])
   const evaluations = useResource(() => api('/classes/'+id+'/evaluations'),[id,revision],5000)
   const materials = useResource(() => teacher ? api('/classes/'+id+'/materials') : [],[id,revision,teacher],teacher ? 3000 : undefined)
   async function action(run) {
@@ -41,9 +43,21 @@ export function Classroom({id,user}) {
   const rows = evaluations.data?.filter(evaluation => evaluation.all_students_graded === history)
   const info = evaluations.data?.find(evaluation => evaluation.id === infoId)
   return <>
-    <a className="back" href="/classes">All classes</a>
-    <div className={'class-hero color-'+item.color}><span className="banner-print" aria-hidden="true"/>
-      <div><p className="profile-identity"><Avatar profile={{...item,name:item.teacher}} size="small"/>{item.section} · {item.teacher}</p><h1>{item.name}</h1></div></div>
+    <div className="section-title class-toolbar">
+      <a className="back" href="/classes">All classes</a>
+      {teacher && <button type="button" className="secondary" onClick={() => setCustomizing(true)}>Customize card</button>}
+    </div>
+    <div className="class-hero" style={classColorStyle(item.color)}><span className="banner-print" aria-hidden="true"/>
+      <div><p className="profile-identity"><Avatar profile={{...item,name:item.teacher}} size="small"/>{item.teacher}</p><h1>{item.name}</h1></div></div>
+    {customizing && <ClassroomDialog title="Customize card" close={() => setCustomizing(false)}>
+      <Form button="Save color" run={async fields => {
+        await api('/classes/'+id+'/color','PATCH',{color:Number(fields.get('color'))})
+        setCustomizing(false)
+        refresh()
+      }}>
+        <ClassColorPicker initial={item.color} previewTitle={item.name}/>
+      </Form>
+    </ClassroomDialog>}
     <nav className="tabs" aria-label="Class sections">
       {tabs.map(value => <button key={value} aria-current={value === tab ? 'page' : undefined} onClick={() => {
         setTab(value); setMessage(''); setError('')
@@ -73,7 +87,7 @@ export function Classroom({id,user}) {
       {info && <EvaluationInfo evaluation={info} teacher={teacher} close={() => setInfoId(null)}/>}
       {picker && <ProjectPicker evaluation={evaluations.data?.find(item => item.id === picker.id) || picker}
         close={() => setPicker(null)} start={project => start(picker,project)}/>}
-      {stopping && <EvaluationDialog title="Stop evaluation?" close={() => setStopping(null)}>
+      {stopping && <ClassroomDialog title="Stop evaluation?" close={() => setStopping(null)}>
         <p><strong>{stopping.title}</strong> will close immediately. Active vivas will end and saved answers will be available for review.</p>
         <Form button="Stop evaluation" run={async () => {
           await api('/evaluations/'+stopping.id+'/stop','POST')
@@ -83,7 +97,7 @@ export function Classroom({id,user}) {
         }}>
           <button type="button" className="text-button" onClick={() => setStopping(null)}>Cancel</button>
         </Form>
-      </EvaluationDialog>}
+      </ClassroomDialog>}
     </section>}
     {tab === 'My project' && <Projects notify={setMessage}/>}
     {tab === 'Materials' && <section>
@@ -153,7 +167,7 @@ function EvaluationInfo({evaluation,teacher,close}) {
   const status = evaluation.all_students_graded ? 'Fully graded' : !evaluation.published ? 'Draft' :
     evaluation.stopped_at ? 'Stopped' : evaluation.expired ? 'Closed' : evaluation.accepting ? 'Open' : 'Scheduled'
   const material = [evaluation.requires_project && 'Project', evaluation.syllabus_id && 'Study material'].filter(Boolean).join(' and ')
-  return <EvaluationDialog title={evaluation.title} close={close}>
+  return <ClassroomDialog title={evaluation.title} close={close}>
     <dl className="evaluation-facts">
       <div><dt>Status</dt><dd>{status}</dd></div>
       <div><dt>{evaluation.accepting || evaluation.expired || evaluation.stopped_at ? 'Opened' : 'Opens'}</dt><dd>{date(evaluation.opens_at)}</dd></div>
@@ -164,15 +178,15 @@ function EvaluationInfo({evaluation,teacher,close}) {
       {!teacher && evaluation.attempt_state && <div><dt>Your attempt</dt><dd>{readable(evaluation.attempt_state)}</dd></div>}
       {!teacher && evaluation.attempt_state === 'FINALIZED' && <div><dt>Your mark</dt><dd>{evaluation.final_mark} / 100</dd></div>}
     </dl>
-  </EvaluationDialog>
+  </ClassroomDialog>
 }
 
-function EvaluationDialog({title,close,children}) {
+function ClassroomDialog({title,close,children}) {
   const dialog = useRef(null)
   useEffect(() => {
     dialog.current.showModal()
   },[])
-  return <dialog className="panel evaluation-dialog" ref={dialog} aria-label={title} onCancel={close}>
+  return <dialog className="panel classroom-dialog" ref={dialog} aria-label={title} onCancel={close}>
     <div className="section-title"><h2>{title}</h2>
       <button type="button" className="text-button" aria-label="Close dialog" onClick={close}>×</button></div>
     {children}
@@ -183,7 +197,7 @@ function ProjectPicker({evaluation,close,start}) {
   const [selected,setSelected] = useState('')
   const {data,error} = useResource(() => api('/projects'),[],2500)
   const project = data?.find(item => String(item.id) === selected)
-  return <EvaluationDialog title="Choose a project for this viva" close={close}>
+  return <ClassroomDialog title="Choose a project for this viva" close={close}>
     <p>{evaluation.title}</p>
     <Notice error>{error}</Notice>
     {evaluation.accepting ? <>
@@ -199,7 +213,7 @@ function ProjectPicker({evaluation,close,start}) {
       </Form>
       {data?.length === 0 && <p className="muted">Upload a project in My project before starting this viva.</p>}
     </> : <Notice>The evaluation has closed.</Notice>}
-  </EvaluationDialog>
+  </ClassroomDialog>
 }
 
 function Projects({notify}) {

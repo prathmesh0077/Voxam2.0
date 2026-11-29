@@ -6,12 +6,12 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.*;
-import java.util.concurrent.ThreadLocalRandom;
 import static dev.voxam.Api.*;
 
 @RestController
 @RequestMapping("/api/classes")
 public class Classroom {
+    private static final int LAST_CARD_COLOR = 13;
     private final JdbcClient db;
 
     public Classroom(JdbcClient db) { this.db = db; }
@@ -20,7 +20,7 @@ public class Classroom {
     List<Map<String, Object>> classes(HttpServletRequest request) {
         User who = user(request);
         return db.sql("""
-            select c.id,c.name,c.section,c.color,a.name as teacher, c.teacher_id, a.avatar_id, a.photo_key as photo_version,
+            select c.id,c.name,c.color,a.name as teacher, c.teacher_id, a.avatar_id, a.photo_key as photo_version,
               (select min(e.closes_at) from evaluation e where e.class_id=c.id and e.published
                and e.stopped_at is null and e.closes_at>now() and not exists
                  (select 1 from attempt v where v.student_id=:user and v.evaluation_id=e.id and v.state in ('EVALUATED','FINALIZED'))) as next_due
@@ -38,7 +38,7 @@ public class Classroom {
 
     public Map<String, Object> access(long id, User who) {
         return db.sql("""
-            select c.id,c.name,c.section,c.color,a.name as teacher,c.teacher_id,a.avatar_id,a.photo_key as photo_version
+            select c.id,c.name,c.color,a.name as teacher,c.teacher_id,a.avatar_id,a.photo_key as photo_version
             from classroom c join account a on a.id=c.teacher_id where c.id=?
               and (? or c.teacher_id=? or exists
                    (select 1 from membership where class_id=c.id and student_id=?))
@@ -49,10 +49,18 @@ public class Classroom {
     Map<String, Object> create(@RequestBody Map<String, Object> body, HttpServletRequest request) {
         User who = user(request, "TEACHER");
         String code = token(8);
-        long id = db.sql("insert into classroom(teacher_id,name,section,code_hash,color) values (?,?,?,?,?) returning id")
-            .params(who.id(), field(body,"name",120), field(body,"section",100), hash(code),
-                ThreadLocalRandom.current().nextInt(5)).query(Long.class).single();
+        int color = body.containsKey("color") ? number(body,"color",0,LAST_CARD_COLOR) : 0;
+        long id = db.sql("insert into classroom(teacher_id,name,code_hash,color) values (?,?,?,?) returning id")
+            .params(who.id(), field(body,"name",120), hash(code), color).query(Long.class).single();
         return Map.of("id", id, "code", code);
+    }
+
+    @PatchMapping("/{id}/color")
+    void changeColor(@PathVariable long id, @RequestBody Map<String, Object> body, HttpServletRequest request) {
+        User who = user(request,"TEACHER");
+        int color = number(body,"color",0,LAST_CARD_COLOR);
+        if (db.sql("update classroom set color=? where id=? and teacher_id=?")
+            .params(color,id,who.id()).update() == 0) throw missing();
     }
 
     @PostMapping("/join")

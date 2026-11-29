@@ -65,12 +65,23 @@ class PilotIT {
         var teacher = account(admin,"teacher","TEACHER");
         var student = account(admin,"student","STUDENT");
         var second = account(admin,"second","STUDENT");
-        var room = teacher.call("POST","/classes",Map.of("name","Software engineering","section","Year 3"),200);
+        var room = teacher.call("POST","/classes",Map.of("name","Software engineering","color",13),200);
         long classId = room.path("id").asLong();
+        String classPath = "/classes/"+classId;
+        var classDetails = teacher.call("GET",classPath,null,200);
+        assertEquals(13,classDetails.path("color").asInt());
+        assertFalse(classDetails.has("section"));
         student.call("POST","/classes/join",Map.of("code",room.path("code").asText()),200);
         second.call("POST","/classes/join",Map.of("code",room.path("code").asText()),200);
         student.call("POST","/classes/join",Map.of("code",room.path("code").asText()),200);
         assertEquals(2,teacher.call("GET","/classes/"+classId+"/members",null,200).size());
+        student.call("PATCH",classPath+"/color",Map.of("color",0),403);
+        var otherTeacher = account(admin,"other-teacher","TEACHER");
+        otherTeacher.call("PATCH",classPath+"/color",Map.of("color",0),404);
+        teacher.call("PATCH",classPath+"/color",Map.of("color",14),400);
+        teacher.call("PATCH",classPath+"/color",Map.of("color",11),200);
+        assertEquals(11,student.call("GET",classPath,null,200).path("color").asInt());
+        assertEquals(11,student.call("GET","/classes",null,200).get(0).path("color").asInt());
 
         assertEquals("fern",teacher.profile("illustration","fern",null,200).path("avatarId").asText());
         assertEquals("fern",student.call("GET","/classes",null,200).get(0).path("avatar_id").asText());

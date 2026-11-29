@@ -9,6 +9,7 @@ import {Classroom} from './classroom'
 import {ExamRoom} from './exam-room'
 import {Admin} from './review'
 import {AccountSettings, Avatar, ProfileMenu} from './profile'
+import {ClassColorPicker, classColorStyle} from './class-colors'
 
 export function useResource(load, keys, interval) {
   const [state, setState] = useState({})
@@ -103,7 +104,8 @@ function Dashboard({user}) {
     new Date(item.next_due).getTime() < Date.now() + 7 * 86400000)
     .sort((a,b) => new Date(a.next_due) - new Date(b.next_due)) || []
   return <>
-    <div className="page-title"><div><p className="eyebrow">Your workspace</p><h1>Classroom</h1></div>
+    <p className="eyebrow">Your workspace</p>
+    <div className="page-title classroom-heading"><h1>Classroom</h1>
       <button className="primary" onClick={() => setAction(!action)} aria-expanded={action}>
         {teacher ? '+ Create class' : '+ Join class'}</button>
     </div>
@@ -111,13 +113,14 @@ function Dashboard({user}) {
     <Notice>{message}</Notice>
     {action && <section className="panel"><h2>{teacher ? 'Create a class' : 'Join a class'}</h2>
       <Form button={teacher ? 'Create class' : 'Join class'} run={async fields => {
-        const result = await api(teacher ? '/classes' : '/classes/join','POST',Object.fromEntries(fields))
+        const body = teacher ? {name:fields.get('name'),color:Number(fields.get('color'))} : {code:fields.get('code')}
+        const result = await api(teacher ? '/classes' : '/classes/join','POST',body)
         setMessage(result.code ? 'Share this join code with your students: ' + result.code : 'You joined the class.')
         setAction(false)
         setRevision(revision + 1)
       }}>
         {teacher ? <><Field label="Class name" name="name" maxLength={120} required/>
-          <Field label="Section" name="section" maxLength={100} required/></> :
+          <ClassColorPicker/></> :
           <Field label="Class code" name="code" autoCapitalize="none" required/>}
       </Form>
     </section>}
@@ -133,8 +136,8 @@ function Dashboard({user}) {
       {classes?.length === 0 && <div className="panel empty"><h3>No classes yet</h3>
         <p className="muted">{teacher ? 'Create a class to schedule your first viva.' :
           'Enter a join code from your teacher to get started.'}</p></div>}
-      <div className="class-grid">{classes?.map(item => <a key={item.id} href={'/classes/' + item.id} className={'class-card color-' + item.color}>
-        <div className="class-banner"><span className="banner-print" aria-hidden="true"/><span className="class-section">{item.section}</span>
+      <div className="class-grid">{classes?.map(item => <a key={item.id} href={'/classes/' + item.id} className="class-card" style={classColorStyle(item.color)}>
+        <div className="class-banner"><span className="banner-print" aria-hidden="true"/>
           <h3>{item.name}</h3></div>
         <div className="class-meta"><Avatar profile={{...item,name:item.teacher}}/>
           <div><span>{item.teacher}</span><small>{item.next_due ? 'Next due ' + date(item.next_due) : 'No upcoming evaluation'}</small></div></div>
@@ -147,6 +150,15 @@ function App() {
   const [session, setSession] = useState()
   const [error, setError] = useState('')
   const [dark, setDark] = useState(() => localStorage.getItem('voxam-theme') === 'dark')
+  const [collapsed, setCollapsed] = useState(() => {
+    const saved = localStorage.getItem('voxam-sidebar')
+    return saved ? saved === 'collapsed' : matchMedia('(max-width: 759px)').matches
+  })
+  function toggleSidebar() {
+    const next = !collapsed
+    localStorage.setItem('voxam-sidebar',next ? 'collapsed' : 'expanded')
+    setCollapsed(next)
+  }
   useEffect(() => {
     const theme = dark ? 'dark' : 'light'
     document.documentElement.dataset.theme = theme
@@ -163,16 +175,24 @@ function App() {
   if (!user) return <Auth onLogin={refresh} themeToggle={themeToggle}/>
   const [,route,id] = location.pathname.split('/')
   if (route === 'attempts' && user.role === 'STUDENT' && id) return <ExamRoom id={id}/>
-  return <div className="app">
-    <header className="app-bar"><Brand/>
+  return <div className={collapsed ? 'app sidebar-collapsed' : 'app'}>
+    <header className="app-bar"><div className="app-bar-start">
+      <button type="button" className="sidebar-toggle" onClick={toggleSidebar}
+        aria-controls="main-sidebar" aria-expanded={!collapsed} aria-label={collapsed ? 'Expand sidebar' : 'Minimize sidebar'}>
+        <span className="hamburger" aria-hidden="true"><i/><i/><i/></span>
+      </button>
+      <Brand/>
+    </div>
       <ProfileMenu user={user} dark={dark} toggleTheme={() => setDark(value => !value)} signOut={async () => {
         await api('/auth/logout','POST')
         location.assign('/login')
       }}/>
     </header>
-    <nav className="nav" aria-label="Main navigation">
-      {user.role === 'ADMIN' ? <a href="/admin" aria-current="page"><span aria-hidden="true">⚙</span>Admin</a> :
-        <a href="/classes" aria-current={route !== 'account' ? 'page' : undefined}><span aria-hidden="true">▦</span>Classes</a>}
+    <nav className="nav" id="main-sidebar" aria-label="Main navigation">
+      {user.role === 'ADMIN' ? <a href="/admin" aria-current="page" aria-label="Admin" title={collapsed ? 'Admin' : undefined}>
+        <span className="nav-icon" aria-hidden="true">⚙</span><span className="nav-label">Admin</span></a> :
+        <a href="/classes" aria-current={route !== 'account' ? 'page' : undefined} aria-label="Classes" title={collapsed ? 'Classes' : undefined}>
+          <span className="nav-icon" aria-hidden="true">▦</span><span className="nav-label">Classes</span></a>}
     </nav>
     <main className="page">
       {user.role === 'ADMIN' ? <Admin/> : route === 'account' ? <AccountSettings user={user}
