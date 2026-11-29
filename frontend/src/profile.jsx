@@ -120,7 +120,7 @@ export function ProfileMenu({user, dark, toggleTheme, signOut}) {
       aria-controls={open ? 'account-options' : undefined} onClick={() => setOpen(value => !value)}>
       <Avatar profile={user} size="navbar"/>
     </button>
-    {open && <div className="profile-dropdown" id="account-options" ref={panel}>
+    <div hidden={!open} inert={!open} className="profile-dropdown" id="account-options" ref={panel}>
       <div className="profile-dropdown-identity">
         <Avatar profile={user} size="navbar"/>
         <div><strong>{user.name}</strong><small>{readable(user.role)}</small></div>
@@ -129,13 +129,13 @@ export function ProfileMenu({user, dark, toggleTheme, signOut}) {
         <Icon name="theme"/> Dark mode <span className="profile-switch" aria-hidden="true"/>
       </button>
       {user.role !== 'ADMIN' && <a className="profile-action" href="/account"><Icon name="account"/> Manage your account</a>}
-      <button className="profile-action" type="button" disabled={busy} onClick={async () => {
+      <button className="profile-action" type="button" aria-busy={busy} disabled={busy} onClick={async () => {
         setBusy(true); setError('')
         try {await signOut()}
         catch (failure) {setError(failure.message);setBusy(false)}
       }}><Icon name="exit"/> {busy ? 'Signing out…' : 'Sign out'}</button>
       <Notice error>{error}</Notice>
-    </div>}
+    </div>
   </div>
 }
 
@@ -235,7 +235,7 @@ export function AccountSettings({user,onSave}) {
         </fieldset>
         <Notice error>{error}</Notice><Notice>{message}</Notice>
         <div className="settings-save">
-          <button type="submit" className="primary" disabled={!choice || busy || !!file && !preview}>{busy ? 'Saving…' : 'Save changes'}</button>
+          <button type="submit" aria-busy={busy} className="primary" disabled={!choice || busy || !!file && !preview}>{busy ? 'Saving…' : 'Save changes'}</button>
           <button type="button" className="text-button" disabled={!choice || busy} onClick={() => select(null)}>Cancel</button>
         </div>
       </section>

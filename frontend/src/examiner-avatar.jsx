@@ -1,11 +1,13 @@
+import {useReducedMotion} from './motion'
 import React, {useEffect, useId, useRef} from 'react'
 
 export function ExaminerAvatar({state = 'idle', analyser}) {
   const id = 'examiner-'+useId().replace(/\W/g,'')
   const orb = useRef(null)
 
+  const reduced = useReducedMotion()
   useEffect(() => {
-    if (state !== 'speaking' || !analyser || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    if (state !== 'speaking' || !analyser || reduced) return
     const avatar = orb.current
     const waveform = new Float32Array(analyser.fftSize)
     let frame
@@ -24,13 +26,15 @@ export function ExaminerAvatar({state = 'idle', analyser}) {
       cancelAnimationFrame(frame)
       avatar.style.removeProperty('--voice-level')
     }
-  },[state,analyser])
+  },[state,analyser,reduced])
 
   return <div ref={orb} className="voice-agent" data-state={state} data-analyser={!!analyser} aria-hidden="true">
     <OrbGrain id={id+'-noise'} frequency=".72" octaves="4"/>
     <OrbGrain id={id+'-grain'} frequency="3.2" octaves="1"/>
     <div className="agent-shine"/>
     <div className="agent-eyes"><span/><span/></div>
+    <div className="agent-mouth"/>
+    <div className="agent-wave"><i/><i/><i/><i/><i/></div>
   </div>
 }
 

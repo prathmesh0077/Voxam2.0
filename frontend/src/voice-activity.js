@@ -3,10 +3,11 @@ const preRoll = 4800
 const silenceThreshold = 24_000
 
 export class VoiceActivity {
-  constructor({onSpeech,onSilence,hasPriorSpeech = false}) {
+  constructor({onSpeech,onSilence,onLevel,hasPriorSpeech = false}) {
     this.onSpeech = onSpeech
     this.onSilence = onSilence
     this.started = hasPriorSpeech
+    this.onLevel = onLevel
     this.floor = .004
     this.voiced = 0
     this.quiet = 0
@@ -18,6 +19,7 @@ export class VoiceActivity {
   push(samples) {
     if (this.finished || !samples.length) return []
     const level = Math.sqrt(samples.reduce((sum,sample) => sum + sample*sample,0)/samples.length)
+    this.onLevel?.(level)
     const audible = level > Math.max(.017, this.floor*3)
     if (!this.started) {
       this.buffer.push(samples)

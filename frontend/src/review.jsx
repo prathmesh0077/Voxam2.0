@@ -1,3 +1,4 @@
+import {LoadingState, MotionNumber, ScoreTrack} from './motion'
 import React, {useState} from 'react'
 import {api,date,readable} from './api'
 import {Field, Form, Notice, useResource} from './main'
@@ -85,12 +86,13 @@ export function Review({id,back,backLabel = 'Back to classroom'}) {
   return <>
     <button className="text-button back review-back" onClick={back}>{backLabel}</button>
     <Notice error>{error}</Notice>
+    {!data && !error && <LoadingState>Loading review…</LoadingState>}
     {data && <>
       <div className="page-title"><div><p className="review-title">{data.title}</p><h1 className="profile-identity"><Avatar profile={data} size="navbar"/>{data.name}</h1></div>
         <span className="chip">{readable(data.state)}</span></div>
       <section className="panel review-summary">
-        <div><p className="muted">AI mark</p><strong className="score">{data.ai_mark} / 100</strong></div>
-        <div><p className="muted">Teacher’s final mark</p><strong className="score">{data.final_mark ?? '—'}</strong></div>
+        <div><p className="muted">AI mark</p><strong className="score"><MotionNumber value={data.ai_mark}/> / 100</strong><ScoreTrack value={data.ai_mark}/></div>
+        <div><p className="muted">Teacher’s final mark</p><strong className="score"><MotionNumber value={data.final_mark}/></strong><ScoreTrack value={data.final_mark}/></div>
       </section>
       {data.reason === 'focus_limit' && <Notice>The exam ended after the third focus incident.</Notice>}
       {data.reason === 'submitted_early' && <Notice>The student submitted the viva early.</Notice>}
@@ -149,7 +151,7 @@ function ProjectEvidence({path,label,revision}) {
 function ProjectText({path}) {
   const {data,error} = useResource(() => api(path+'/review/project'),[path])
   if (error) return <Notice error>{error}</Notice>
-  if (!data) return <p className="muted" role="status">Loading project text…</p>
+  if (!data) return <LoadingState>Loading project text…</LoadingState>
   return <pre tabIndex={0} aria-label="Extracted project text">{data.text}</pre>
 }
 

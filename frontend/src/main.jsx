@@ -1,9 +1,11 @@
+import {LoadingState} from './motion'
 import React, {useEffect, useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import '@fontsource/roboto/400.css'
 import '@fontsource/roboto/500.css'
 import '@fontsource/roboto/700.css'
 import './theme.css'
+import './motion.css'
 import {api, date} from './api'
 import {Classroom, Projects} from './classroom'
 import {ExamRoom} from './exam-room'
@@ -51,7 +53,7 @@ export function Form({run, children, button, secondary = false, disabled = false
   return <form className={className} onSubmit={submit}>
     {children}
     <Notice error>{error}</Notice>
-    <button className={secondary ? 'secondary' : 'primary'} disabled={busy || disabled}>{busy ? 'Working…' : button}</button>
+    <button className={secondary ? 'secondary' : 'primary'} aria-busy={busy} disabled={busy || disabled}>{busy ? 'Working…' : button}</button>
   </form>
 }
 
@@ -70,7 +72,7 @@ function Auth({onLogin, dark, toggleTheme}) {
     <div className="welcome-art">
       <Brand/>
       <div className="voice-decoration" aria-hidden="true">{[24,42,64,95,137,192,137,95,64,42,24].map((n,i) =>
-        <span key={i} style={{height: n}}/>)}</div>
+        <span key={i} style={{height:n,animationDelay:i*45+'ms'}}/>)}</div>
       <h1>Every answer<br/>starts with a voice.</h1>
       <p>Oral examinations for your engineering classroom.</p>
     </div>
@@ -108,35 +110,35 @@ function Dashboard({user}) {
     new Date(item.next_due).getTime() < Date.now() + 7 * 86400000)
     .sort((a,b) => new Date(a.next_due) - new Date(b.next_due)) || []
   return <>
-    <p className="eyebrow">Your workspace</p>
-    <div className="page-title classroom-heading"><h1>Classroom</h1>
-      <button className="primary" onClick={() => setAction(!action)} aria-expanded={action}>
-        {teacher ? '+ Create class' : '+ Join class'}</button>
-    </div>
+    <h1 className="sr-only">Classroom</h1>
     <Notice error>{error}</Notice>
-    <Notice>{message}</Notice>
-    {action && <section className="panel"><h2>{teacher ? 'Create a class' : 'Join a class'}</h2>
-      <Form button={teacher ? 'Create class' : 'Join class'} run={async fields => {
-        const body = teacher ? {name:fields.get('name'),color:Number(fields.get('color'))} : {code:fields.get('code')}
-        const result = await api(teacher ? '/classes' : '/classes/join','POST',body)
-        setMessage(result.code ? 'Share this join code with your students: ' + result.code : 'You joined the class.')
-        setAction(false)
-        setRevision(revision + 1)
-      }}>
-        {teacher ? <><Field label="Class name" name="name" maxLength={120} required/>
-          <ClassColorPicker/></> :
-          <Field label="Class code" name="code" autoCapitalize="none" required/>}
-      </Form>
-    </section>}
     <section className="panel due">
       <h2>Due soon</h2>
-      {next.length === 0 ? <p className="due-empty">No evaluations due in the next 7 days.</p> :
+      {!classes && !error ? <LoadingState>Loading evaluations…</LoadingState> : next.length === 0 ? <p className="due-empty">No evaluations due in the next 7 days.</p> :
         <ul className="plain-list">{next.map(item => <li key={item.id}><a href={'/classes/' + item.id}>{item.name}</a>
           <span>{date(item.next_due)}</span></li>)}</ul>}
     </section>
-    <section aria-labelledby="classes-label">
-      <div className="section-title grid-title"><h2 id="classes-label">Your classes</h2>
-        {classes && <p className="muted">{classes.length} {classes.length === 1 ? 'class' : 'classes'}</p>}</div>
+    <section className="panel classes-panel" aria-labelledby="classes-label">
+      <div className="section-title classes-toolbar">
+        <h2 id="classes-label">Classes</h2>
+        <button className="text-button" type="button" aria-expanded={action} onClick={() => setAction(!action)}>
+          <span aria-hidden="true">＋</span> {teacher ? 'Create class' : 'Join class'}
+        </button>
+      </div>
+      <Notice>{message}</Notice>
+      {action && <section className="class-action-form"><h3>{teacher ? 'Create a class' : 'Join a class'}</h3>
+        <Form button={teacher ? 'Create class' : 'Join class'} run={async fields => {
+          const body = teacher ? {name:fields.get('name'),color:Number(fields.get('color'))} : {code:fields.get('code')}
+          const result = await api(teacher ? '/classes' : '/classes/join','POST',body)
+          setMessage(result.code ? 'Share this join code with your students: ' + result.code : 'You joined the class.')
+          setAction(false)
+          setRevision(revision + 1)
+        }}>
+          {teacher ? <><Field label="Class name" name="name" maxLength={120} required/>
+            <ClassColorPicker/></> :
+            <Field label="Class code" name="code" autoCapitalize="none" required/>}
+        </Form>
+      </section>}
       {classes?.length === 0 && <div className="panel empty"><h3>No classes yet</h3>
         <p className="muted">{teacher ? 'Create a class to schedule your first viva.' :
           'Enter a join code from your teacher to get started.'}</p></div>}
@@ -148,6 +150,14 @@ function Dashboard({user}) {
       </a>)}</div>
     </section>
   </>
+}
+
+const navIcons = {
+  classes: <><rect x="4" y="4" width="16" height="16" rx="1.5"/><path d="M4 9.5h16M4 14.5h16M9.5 4v16M14.5 4v16"/></>,
+  projects: <><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 16h5"/></>,
+  results: <path d="m4 12 5 5L20 6"/>,
+  history: <><circle cx="12" cy="12" r="8.5"/><path d="M12 6.5V12h5"/></>,
+  admin: <><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="2.5"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.5 5.5l2 2m9 9 2 2m-13 0 2-2m9-9 2-2"/></>,
 }
 
 function App() {
@@ -172,7 +182,7 @@ function App() {
   async function refresh() { setSession(await api('/session')) }
   useEffect(() => {refresh().catch(failure => setError(failure.message))},[])
   if (error) return <main className="page"><Notice error>{error}</Notice><button onClick={() => location.reload()}>Reload</button></main>
-  if (!session) return <main className="page">Opening Voxam…</main>
+  if (!session) return <main className="page"><LoadingState>Opening Voxam…</LoadingState></main>
   const {user} = session
   if (!user) return <Auth onLogin={refresh} dark={dark} toggleTheme={toggleTheme}/>
   const [,route,id] = location.pathname.split('/')
@@ -180,11 +190,11 @@ function App() {
   const teacher = user.role === 'TEACHER'
   if (route === 'attempts' && student && id) return <ExamRoom id={id}/>
   const reviewReturn = new URLSearchParams(location.search).get('from') === 'results' ? 'results' : 'history'
-  const navigation = user.role === 'ADMIN' ? [['admin','Admin','⚙']] : [
-    ['classes','Classes','▦'],
-    ...(student ? [['projects','My Projects','▤']] : []),
-    ['results','Results','✓'],
-    ['history','History','◷'],
+  const navigation = user.role === 'ADMIN' ? [['admin','Admin']] : [
+    ['classes','Classes'],
+    ...(student ? [['projects','My Projects']] : []),
+    ['results','Results'],
+    ['history','History'],
   ]
   const activeRoute = route === 'reviews' && teacher ? reviewReturn :
     ['account','projects','results','history'].includes(route) ? route : 'classes'
@@ -202,9 +212,10 @@ function App() {
       }}/>
     </header>
     <nav className="nav" id="main-sidebar" aria-label="Main navigation">
-      {navigation.map(([page,label,icon]) => <a key={page} href={'/'+page}
-        aria-current={page === activeRoute || page === 'admin' ? 'page' : undefined} aria-label={label} title={collapsed ? label : undefined}>
-        <span className="nav-icon" aria-hidden="true">{icon}</span><span className="nav-label">{label}</span></a>)}
+      {navigation.map(([page,label]) => <a key={page} href={'/'+page}
+        aria-current={page === activeRoute || page === 'admin' ? 'page' : undefined} aria-label={label} data-tooltip={collapsed ? label : undefined}>
+        <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"
+          strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{navIcons[page]}</svg><span className="nav-label">{label}</span></a>)}
     </nav>
     <main className="page">
       {user.role === 'ADMIN' ? <Admin/> : route === 'account' ? <AccountSettings user={user}

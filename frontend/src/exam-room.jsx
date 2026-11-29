@@ -1,3 +1,4 @@
+import {LoadingState, MotionNumber, ScoreTrack, VoiceMeter} from './motion'
 import React, {useEffect,useRef,useState} from 'react'
 import {api,readable} from './api'
 import {Notice, Field} from './main'
@@ -36,6 +37,7 @@ export function ExamRoom({id}) {
   const [openedTurn,setOpenedTurn] = useState(null)
   const [time,setTime] = useState(Date.now())
   const live = useRef()
+  const micLevel = useRef(0)
   const player = useRef()
   const recorder = useRef()
   const micStream = useRef()
@@ -353,6 +355,7 @@ export function ExamRoom({id}) {
       const result = await api(path+'/recording/start','POST')
       let sequence = result.next_part
       const activity = new VoiceActivity({
+        onLevel: level => {micLevel.current = level},
         hasPriorSpeech: sequence > 0,
         onSpeech: () => setRecording(true),
         onSilence: () => automaticFinish(current,question),
@@ -439,14 +442,14 @@ export function ExamRoom({id}) {
     ['QUESTION','TTS','TRANSLATE'].includes(turn?.status) ? 'generating' :
     listening && snap.running && turn?.status === 'READY' ? 'listening' : 'idle'
   const avatarState = phase === 'speaking' ? 'speaking' : phase === 'listening' ? 'listening' :
-    ['processing','generating'].includes(phase) ? 'thinking' : 'idle'
+    phase === 'processing' ? (turn?.status === 'TRANSCRIBE' ? 'thinking' : 'evaluating') : phase === 'generating' ? 'thinking' : 'idle'
   const statusLabel = {
     paused:'Interview paused',speaking:'Examiner speaking',
-    processing:'Processing answer',generating:'Preparing next question',listening:recording ? 'Listening to your answer' : 'Listening',
+    processing:['GRADE','REVIEW','SCORED'].includes(turn?.status) ? 'Evaluating answer' : 'Processing answer',generating:'Preparing next question',listening:recording ? 'Listening to your answer' : 'Listening',
     idle:muted ? 'Microphone muted' : 'Ready',
   }[phase]
 
-  if (!snap) return <main className="exam-page"><Notice error>{error}</Notice><p>Opening the exam room…</p><a href="/classes">Back to classes</a></main>
+  if (!snap) return <main className="exam-page"><Notice error>{error}</Notice>{!error && <LoadingState>Opening the exam room…</LoadingState>}<a href="/classes">Back to classes</a></main>
   const setup = snap.state === 'SETUP'
   const active = ACTIVE.includes(snap.state)
   const rateLimited = snap.rate_limit_wait_ms != null
@@ -486,9 +489,9 @@ export function ExamRoom({id}) {
       <section className="panel interview-stage" aria-label="AI examiner">
         <div className="interview-agent" data-state={avatarState}>
           <ExaminerAvatar state={avatarState} analyser={analyser}/>
-          <p className="interview-state" role="status">{avatarState === 'listening' && <span className="listening-meter" aria-hidden="true"><i/><i/><i/></span>}{statusLabel}</p>
+          <p className="interview-state" role="status">{avatarState === 'listening' && <VoiceMeter level={micLevel}/>}<span key={statusLabel}>{statusLabel}</span></p>
         </div>
-        {turn?.question && <div className="interview-question">
+        {turn?.question && <div key={turn.id} className="interview-question">
           <p className="eyebrow">Question {turn.position}</p>
           <h2>{turn.question}</h2>
         </div>}
@@ -534,7 +537,7 @@ export function ExamRoom({id}) {
     {!setup && !active && snap.state !== 'AWAITING_END' && <section className="panel">
       <h2>{snap.state === 'FINALIZED' ? 'Final mark' : snap.state === 'INTERRUPTED' ? 'Attempt interrupted' :
         snap.reason === 'focus_limit' ? 'Exam terminated' : snap.reason === 'gave_up' ? 'Viva ended' : 'Exam submitted'}</h2>
-      {snap.state === 'FINALIZED' ? <p className="score">{snap.final_mark} / 100</p> :
+      {snap.state === 'FINALIZED' ? <div className="result-score"><p className="score"><MotionNumber value={snap.final_mark}/> / 100</p><ScoreTrack value={snap.final_mark}/></div> :
         <p>{snap.state === 'INTERRUPTED' ? 'Ask your administrator to restore the attempt.' :
           snap.reason === 'evaluation_stopped' ? 'Your teacher stopped this evaluation. Saved answers will be available for review.' :
           snap.reason === 'time_limit' ? 'The oral time limit was reached. Your teacher can review your saved answers.' :

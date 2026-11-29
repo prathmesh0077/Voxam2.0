@@ -1,3 +1,4 @@
+import {LoadingState, MotionNumber} from './motion'
 import React, {useState} from 'react'
 import {api, date, readable} from './api'
 import {Field, Notice, useResource} from './main'
@@ -51,7 +52,7 @@ export function WorkspaceAttempts({kind,user}) {
       </select></Field>}
     </div>
     <Notice error>{error || classError}</Notice>
-    {!data && !error && <p role="status" className="muted">Loading {title.toLowerCase()}…</p>}
+    {!data && !error && <LoadingState>Loading {title.toLowerCase()}…</LoadingState>}
     {filtered?.length === 0 && <div className="panel empty">
       <p>{classId || score ? 'No entries match these filters.' :
         results ? 'No final marks have been released yet.' : 'No vivas have been started yet.'}</p>
@@ -67,7 +68,7 @@ export function WorkspaceAttempts({kind,user}) {
         </div>
         <time className="muted workspace-attempt-time" dateTime={timestamp}>{date(timestamp)}</time>
         <div className="workspace-attempt-actions">
-          {results ? <strong className="workspace-mark">{attempt.final_mark} / 100</strong> :
+          {results ? <strong className="workspace-mark"><MotionNumber value={attempt.final_mark}/> / 100</strong> :
             <span className={'workspace-score-status '+(finalized ? 'score-finalized' : 'score-pending')}
               title={'Attempt status: '+readable(attempt.state)}>
               <span className="nerd-icon" aria-hidden="true">{finalized ? '\uf00c' : '\uf017'}</span>

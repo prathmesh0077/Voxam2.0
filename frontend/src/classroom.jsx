@@ -1,3 +1,4 @@
+import {LoadingState, MotionNumber, SectionTabs} from './motion'
 import React, {useEffect, useRef, useState} from 'react'
 import {api, date, readable} from './api'
 import {Field, Form, Notice, useResource} from './main'
@@ -33,7 +34,7 @@ export function Classroom({id,user}) {
     location.assign('/attempts/'+attempt)
   }
   if (classroom.error) return <><ClassBack/><Notice error>{classroom.error}</Notice></>
-  if (!classroom.data) return <p>Opening class…</p>
+  if (!classroom.data) return <LoadingState>Opening class…</LoadingState>
   if (review) return <Review id={review} back={() => {
     refresh()
     setReview(null)
@@ -83,61 +84,61 @@ export function Classroom({id,user}) {
         </Form>
       </div>
     </ClassroomDialog>}
-    <nav className="tabs" aria-label="Class sections">
-      {tabs.map(value => <button key={value} aria-current={value === tab ? 'page' : undefined} onClick={() => {
-        setTab(value); setMessage(''); setError('')
-      }}>{value}</button>)}
-    </nav>
+    <SectionTabs items={tabs} active={tab} label="Class sections" onChange={value => {
+      setTab(value); setMessage(''); setError('')
+    }}/>
     <Notice>{message}</Notice><Notice error>{error || evaluations.error || materials.error}</Notice>
-    {(tab === 'Evaluations' || history) && <section>
-      <div className="section-title evaluations-heading"><h2>{tab}</h2>
-        {teacher && !history && <button className="primary" onClick={() => setCreate(create ? null : {})} aria-expanded={!!create}>+ Schedule evaluation</button>}</div>
-      {create && !history && <EvaluationForm key={create.id ?? "new"} draft={create} materials={materials.data || []} run={async body => {
-        if (create.id) await api('/evaluations/'+create.id,'PATCH',body)
-        else await api('/classes/'+id+'/evaluations','POST',body)
-        setCreate(null); setMessage('Evaluation draft saved. Publish it to make it visible to students.'); refresh()
-      }}/>}
-      <div className="stack evaluation-list">{rows?.map(evaluation =>
-        <EvaluationRow key={evaluation.id} evaluation={evaluation} teacher={teacher} review={setReview} showStartTime={history}
-          showInfo={() => setInfoId(evaluation.id)}
-          start={() => evaluation.requires_project && !evaluation.attempt_id
-            ? setPicker(evaluation) : action(() => start(evaluation))}
-          edit={() => action(async () => setCreate(await api('/evaluations/'+evaluation.id+'/draft')))}
-          publish={() => action(async () => {
-            await api('/evaluations/'+evaluation.id+'/publish','POST')
+    <div key={tab} className="motion-section">
+      {(tab === 'Evaluations' || history) && <section>
+        <div className="section-title evaluations-heading"><h2>{tab}</h2>
+          {teacher && !history && <button className="primary" onClick={() => setCreate(create ? null : {})} aria-expanded={!!create}>+ Schedule evaluation</button>}</div>
+        {create && !history && <EvaluationForm key={create.id ?? "new"} draft={create} materials={materials.data || []} run={async body => {
+          if (create.id) await api('/evaluations/'+create.id,'PATCH',body)
+          else await api('/classes/'+id+'/evaluations','POST',body)
+          setCreate(null); setMessage('Evaluation draft saved. Publish it to make it visible to students.'); refresh()
+        }}/>}
+        <div className="stack evaluation-list">{rows?.map(evaluation =>
+          <EvaluationRow key={evaluation.id} evaluation={evaluation} teacher={teacher} review={setReview} showStartTime={history}
+            showInfo={() => setInfoId(evaluation.id)}
+            start={() => evaluation.requires_project && !evaluation.attempt_id
+              ? setPicker(evaluation) : action(() => start(evaluation))}
+            edit={() => action(async () => setCreate(await api('/evaluations/'+evaluation.id+'/draft')))}
+            publish={() => action(async () => {
+              await api('/evaluations/'+evaluation.id+'/publish','POST')
+              refresh()
+            })}
+            stop={() => setStopping(evaluation)}/>)}</div>
+        {rows?.length === 0 && <div className="panel empty"><p>{history ? 'No fully graded evaluations yet.' : 'No evaluations to show.'}</p></div>}
+        {info && <EvaluationInfo evaluation={info} teacher={teacher} close={() => setInfoId(null)}/>}
+        {picker && <ProjectPicker evaluation={evaluations.data?.find(item => item.id === picker.id) || picker}
+          close={() => setPicker(null)} start={project => start(picker,project)}/>}
+        {stopping && <ClassroomDialog title="Stop evaluation?" close={() => setStopping(null)}>
+          <p><strong>{stopping.title}</strong> will close immediately. Active vivas will end and saved answers will be available for review.</p>
+          <Form className="stop-evaluation-form" button="Stop evaluation" run={async () => {
+            await api('/evaluations/'+stopping.id+'/stop','POST')
+            setStopping(null)
+            setMessage('Evaluation stopped.')
             refresh()
-          })}
-          stop={() => setStopping(evaluation)}/>)}</div>
-      {rows?.length === 0 && <div className="panel empty"><p>{history ? 'No fully graded evaluations yet.' : 'No evaluations to show.'}</p></div>}
-      {info && <EvaluationInfo evaluation={info} teacher={teacher} close={() => setInfoId(null)}/>}
-      {picker && <ProjectPicker evaluation={evaluations.data?.find(item => item.id === picker.id) || picker}
-        close={() => setPicker(null)} start={project => start(picker,project)}/>}
-      {stopping && <ClassroomDialog title="Stop evaluation?" close={() => setStopping(null)}>
-        <p><strong>{stopping.title}</strong> will close immediately. Active vivas will end and saved answers will be available for review.</p>
-        <Form className="stop-evaluation-form" button="Stop evaluation" run={async () => {
-          await api('/evaluations/'+stopping.id+'/stop','POST')
-          setStopping(null)
-          setMessage('Evaluation stopped.')
-          refresh()
-        }}>
-          <button type="button" className="text-button" onClick={() => setStopping(null)}>Cancel</button>
-        </Form>
-      </ClassroomDialog>}
-    </section>}
-    {tab === 'My project' && <Projects/>}
-    {tab === 'Materials' && <section>
-      <h2>Study materials</h2>
-      <section className="panel">
-        <Form button="Upload material" run={async (fields, form) => {
-          await api('/classes/'+id+'/materials','POST',fields)
-          form.reset(); setMessage('Upload received. Analysis runs on this laptop.'); refresh()
-        }}>
-          <Field label="PDF or PowerPoint (.pptx)" type="file" name="file" accept=".pdf,.pptx" required/>
-        </Form>
-      </section>
-      <div className="stack">{materials.data?.map(material => <MaterialRow key={material.id} material={material}/>)}</div>
-    </section>}
-    {tab === 'Roster' && <Roster id={id} user={user} notify={setMessage}/>}
+          }}>
+            <button type="button" className="text-button" onClick={() => setStopping(null)}>Cancel</button>
+          </Form>
+        </ClassroomDialog>}
+      </section>}
+      {tab === 'My project' && <Projects/>}
+      {tab === 'Materials' && <section>
+        <h2>Study materials</h2>
+        <section className="panel">
+          <Form button="Upload material" run={async (fields, form) => {
+            await api('/classes/'+id+'/materials','POST',fields)
+            form.reset(); setMessage('Upload received. Analysis runs on this laptop.'); refresh()
+          }}>
+            <Field label="PDF or PowerPoint (.pptx)" type="file" name="file" accept=".pdf,.pptx" required/>
+          </Form>
+        </section>
+        <div className="stack">{materials.data?.map(material => <MaterialRow key={material.id} material={material}/>)}</div>
+      </section>}
+      {tab === 'Roster' && <Roster id={id} user={user} notify={setMessage}/>}
+    </div>
   </>
 }
 
@@ -211,7 +212,7 @@ function EvaluationInfo({evaluation,teacher,close}) {
       <div><dt>Time limit</dt><dd>{Math.ceil(evaluation.cap_seconds / 60)} minutes</dd></div>
       {evaluation.max_questions != null && <div><dt>Question limit</dt><dd>{evaluation.max_questions}</dd></div>}
       {!teacher && evaluation.attempt_state && <div><dt>Your attempt</dt><dd>{readable(evaluation.attempt_state)}</dd></div>}
-      {!teacher && evaluation.attempt_state === 'FINALIZED' && <div><dt>Your mark</dt><dd>{evaluation.final_mark} / 100</dd></div>}
+      {!teacher && evaluation.attempt_state === 'FINALIZED' && <div><dt>Your mark</dt><dd><MotionNumber value={evaluation.final_mark}/> / 100</dd></div>}
     </dl>
   </ClassroomDialog>
 }
@@ -273,7 +274,8 @@ export function Projects({standalone = false}) {
       </Form>
     </section>
     <Notice error>{error}</Notice>
-    {data?.length === 0 && <p className="muted">No projects uploaded yet.</p>}
+    {!data && !error && <LoadingState>Loading projects…</LoadingState>}
+    {data?.length === 0 && <p className="panel empty">No projects uploaded yet.</p>}
     <div className="stack">{data?.map(project => <article className="panel" key={project.id}>
       <div className="section-title"><div><h3>{project.label}</h3>
         <p className="muted">{date(project.created_at)}{project.revision && ' · '+project.revision.slice(0,7)}</p>
@@ -303,7 +305,7 @@ export function Projects({standalone = false}) {
 function AttemptList({id,open}) {
   const {data,error} = useResource(() => api('/evaluations/'+id+'/attempts'),[id],5000)
   return <section className="evaluation-attempts" aria-label="Student attempts">
-    <h4>Student attempts{data ? ' · ' + data.length : ''}</h4>
+    <h4>Student attempts{data && <> · <MotionNumber value={data.length}/></>}</h4>
     <Notice error>{error}</Notice>
     {data?.length === 0 && <p className="muted">No students have started setup.</p>}
     <ul className="plain-list">{data?.map(item => <li key={item.id}>
@@ -316,14 +318,17 @@ function AttemptList({id,open}) {
 
 function MaterialRow({material}) {
   const [preview,setPreview] = useState('')
+  const [loading,setLoading] = useState(false)
   const [error,setError] = useState('')
   return <article className="panel">
     <div className="section-title"><div><h3>{material.label}</h3>
       <p className="muted">{readable(material.kind)} · {readable(material.status)}</p></div>
-    {material.status === 'READY' && <button className="secondary" onClick={async () => {
+    {material.status === 'READY' && <button className="secondary" disabled={loading} aria-busy={loading} onClick={async () => {
+      setLoading(true)
       try {setPreview(preview ? '' : (await api('/materials/'+material.id+'/preview')).text); setError('')}
       catch (failure) {setError(failure.message)}
-    }}>{preview ? 'Hide preview' : 'Preview text'}</button>}</div>
+      finally {setLoading(false)}
+    }}>{loading ? 'Loading preview…' : preview ? 'Hide preview' : 'Preview text'}</button>}</div>
     <Notice error>{material.error || error}</Notice>
     {preview && <pre>{preview}</pre>}
   </article>
