@@ -1,4 +1,4 @@
-import React, {useState} from 'react'
+import React, {useEffect, useRef, useState} from 'react'
 import {api, date, readable} from './api'
 import {Field, Form, Notice, useResource} from './main'
 import {Review, Roster} from './review'
@@ -6,13 +6,14 @@ import {Avatar} from './profile'
 
 export function Classroom({id,user}) {
   const teacher = user.role === 'TEACHER'
-  const student = user.role === 'STUDENT'
   const [tab, setTab] = useState('Evaluations')
   const [revision, setRevision] = useState(0)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [review, setReview] = useState(null)
   const [create, setCreate] = useState(null)
+  const [picker, setPicker] = useState(null)
+  const [stopping, setStopping] = useState(null)
   const refresh = () => setRevision(value => value + 1)
   const classroom = useResource(() => api('/classes/'+id),[id])
   const evaluations = useResource(() => api('/classes/'+id+'/evaluations'),[id,revision],5000)
@@ -22,12 +23,16 @@ export function Classroom({id,user}) {
     try {await run()}
     catch (failure) {setError(failure.message)}
   }
+  async function start(evaluation, projectId) {
+    const attempt = evaluation.attempt_id || (await api('/evaluations/'+evaluation.id+'/attempts','POST',
+      projectId ? {projectId} : undefined)).id
+    location.assign('/attempts/'+attempt)
+  }
   if (classroom.error) return <Notice error>{classroom.error}</Notice>
   if (!classroom.data) return <p>Opening class…</p>
   if (review) return <Review id={review} back={() => setReview(null)}/>
   const item = classroom.data
-  const tabs = ['Evaluations', student ? 'My project' : 'Materials', ...(!student ? ['Roster'] : [])]
-  const pending = (materials.data || []).find(material => material.kind === 'PROJECT')
+  const tabs = teacher ? ['Evaluations', 'Materials', 'Roster'] : ['Evaluations']
   return <>
     <a className="back" href="/classes">All classes</a>
     <div className={'class-hero color-'+item.color}><span className="banner-print" aria-hidden="true"/>
@@ -46,64 +51,162 @@ export function Classroom({id,user}) {
         else await api('/classes/'+id+'/evaluations','POST',body)
         setCreate(null); setMessage('Evaluation draft saved. Publish it to make it visible to students.'); refresh()
       }}/>}
-      <div className="stack">{evaluations.data?.map(evaluation => <article className="panel evaluation" key={evaluation.id}>
-        <div className="section-title"><div>
-          <span className="chip">{student && evaluation.attempt_state ? readable(evaluation.attempt_state) :
-            teacher && !evaluation.published ? 'Draft' : evaluation.accepting ? 'Open' : 'Scheduled'}</span>
-          <h3>{evaluation.title}</h3>
-          <p className="muted">{date(evaluation.opens_at)} – {date(evaluation.closes_at)}</p>
-          <p>{evaluation.requires_project ? 'Project' : ''}{evaluation.requires_project && evaluation.syllabus_id ? ' + ' : ''}
-            {evaluation.syllabus_id ? 'Syllabus' : ''} · {Math.ceil(evaluation.cap_seconds / 60)} min maximum</p>
-        </div>
-        {student && (evaluation.attempt_id || evaluation.accepting) && <button className="secondary" onClick={() =>
-          action(async () => {
-            const attempt = evaluation.attempt_id || (await api('/evaluations/'+evaluation.id+'/attempts','POST')).id
-            location.assign('/attempts/'+attempt)
-          })} disabled={!evaluation.attempt_id && evaluation.requires_project && pending?.status !== 'READY'}>
-          {evaluation.attempt_state === 'FINALIZED' ? 'View final mark' : evaluation.attempt_id ? 'Open attempt' : 'Set up viva'}
-        </button>}
-        {teacher && !evaluation.published && <div className="actions"><button className="text-button" onClick={() => action(async () => {
-          setCreate(await api('/evaluations/'+evaluation.id+'/draft'))
-        })}>Edit draft</button><button className="secondary" onClick={() => action(async () => {
-          await api('/evaluations/'+evaluation.id+'/publish','POST'); refresh()
-        })}>Publish</button></div>}
-        </div>
-        {teacher && evaluation.published && <AttemptList id={evaluation.id} open={setReview}/>}
-        {student && evaluation.accepting && !evaluation.attempt_id && evaluation.requires_project && pending?.status !== 'READY'
-          && <p className="muted">Submit a project and wait for analysis before starting.</p>}
-      </article>)}</div>
+      <div className="stack evaluation-list">{evaluations.data?.map(evaluation =>
+        <EvaluationRow key={evaluation.id} evaluation={evaluation} teacher={teacher} review={setReview}
+          start={() => evaluation.requires_project && !evaluation.attempt_id
+            ? setPicker(evaluation) : action(() => start(evaluation))}
+          edit={() => action(async () => setCreate(await api('/evaluations/'+evaluation.id+'/draft')))}
+          publish={() => action(async () => {
+            await api('/evaluations/'+evaluation.id+'/publish','POST')
+            refresh()
+          })}
+          stop={() => setStopping(evaluation)}/>)}</div>
       {evaluations.data?.length === 0 && <div className="panel empty"><p>No evaluations scheduled.</p></div>}
+      {picker && <ProjectPicker evaluation={evaluations.data?.find(item => item.id === picker.id) || picker}
+        close={() => setPicker(null)} start={project => start(picker,project)}/>}
+      {stopping && <EvaluationDialog title="Stop evaluation?" close={() => setStopping(null)}>
+        <p><strong>{stopping.title}</strong> will close immediately. Active vivas will end and saved answers will be available for review.</p>
+        <Form button="Stop evaluation" run={async () => {
+          await api('/evaluations/'+stopping.id+'/stop','POST')
+          setStopping(null)
+          setMessage('Evaluation stopped.')
+          refresh()
+        }}>
+          <button type="button" className="text-button" onClick={() => setStopping(null)}>Cancel</button>
+        </Form>
+      </EvaluationDialog>}
     </section>}
-    {tabs.indexOf(tab) === 1 && <section>
-      <h2>{student ? 'My project' : 'Study materials'}</h2>
-      {(student || teacher) && <section className="panel">
-        <Form button={student ? 'Submit project' : 'Upload material'} run={async (fields, form) => {
-          if (!fields.get('file')?.size) fields.delete('file')
-          await api('/classes/'+id+(student ? '/submissions' : '/materials'),'POST',fields)
+    {tab === 'Materials' && <section>
+      <h2>Study materials</h2>
+      <section className="panel">
+        <Form button="Upload material" run={async (fields, form) => {
+          await api('/classes/'+id+'/materials','POST',fields)
           form.reset(); setMessage('Upload received. Analysis runs on this laptop.'); refresh()
         }}>
-          {student && <Field label="Public GitHub URL" type="url" name="url" placeholder="https://github.com/owner/repository"/>}
-          <Field label={student ? 'Or upload a ZIP' : 'PDF or PowerPoint'} type="file" name="file"
-            accept={student ? '.zip' : '.pdf,.pptx'} required={!student}/>
+          <Field label="PDF or PowerPoint" type="file" name="file" accept=".pdf,.pptx" required/>
         </Form>
-      </section>}
-      <div className="stack">{materials.data?.filter(material => !student || material.kind === 'PROJECT')
-        .map(material => <MaterialRow key={material.id} material={material}/>)}</div>
+      </section>
+      <div className="stack">{materials.data?.map(material => <MaterialRow key={material.id} material={material}/>)}</div>
     </section>}
     {tab === 'Roster' && <Roster id={id} user={user} notify={setMessage}/>}
   </>
 }
 
+function EvaluationRow({evaluation,teacher,review,start,edit,publish,stop}) {
+  const [expanded,setExpanded] = useState(false)
+  const menu = useRef(null)
+  const trigger = useRef(null)
+  const canStart = !teacher && (evaluation.accepting || evaluation.attempt_id && evaluation.attempt_state !== 'SETUP')
+  const canReview = teacher && evaluation.published
+  const startLabel = evaluation.attempt_state === 'FINALIZED' ? 'View final mark' :
+    evaluation.attempt_id ? 'Open attempt' : 'Start viva'
+  const status = !teacher && evaluation.attempt_state && evaluation.attempt_state !== 'SETUP'
+    ? readable(evaluation.attempt_state) : !evaluation.published ? 'Draft' :
+      evaluation.stopped_at ? 'Stopped' : evaluation.expired ? 'Closed' : evaluation.accepting ? 'Open' : 'Scheduled'
+  const actions = teacher ? evaluation.published
+    ? [[expanded ? 'Hide student attempts' : 'Show student attempts', () => setExpanded(value => !value)],
+      ...(evaluation.accepting ? [['Stop evaluation', stop]] : [])]
+    : [['Edit draft', edit], ['Publish', publish]]
+    : canStart ? [[startLabel,start]] : []
+
+  useEffect(() => {
+    function dismiss(event) {
+      if (menu.current?.open && !menu.current.contains(event.target)) menu.current.open = false
+    }
+    document.addEventListener('pointerdown',dismiss)
+    return () => document.removeEventListener('pointerdown',dismiss)
+  },[])
+
+  return <article className="evaluation">
+    <div className="evaluation-row">
+      <span className="evaluation-icon" aria-hidden="true">≡</span>
+      <div className="evaluation-info">
+        <h3>{canReview || canStart ? <button type="button" className="evaluation-title"
+          aria-expanded={canReview ? expanded : undefined}
+          aria-label={canStart ? startLabel+' · '+evaluation.title : undefined}
+          onClick={canReview ? () => setExpanded(value => !value) : start}>{evaluation.title}</button> : evaluation.title}</h3>
+        <p className="muted">{date(evaluation.opens_at)} – {date(evaluation.stopped_at || evaluation.closes_at)}</p>
+        <p className="muted">{[evaluation.requires_project && 'Project', evaluation.syllabus_id && 'Syllabus',
+          Math.ceil(evaluation.cap_seconds / 60)+' min maximum'].filter(Boolean).join(' · ')}</p>
+      </div>
+      <span className="chip">{status}</span>
+      {actions.length > 0 && <details className="evaluation-menu" ref={menu} onKeyDown={event => {
+        if (event.key === 'Escape') {
+          menu.current.open = false
+          trigger.current.focus()
+        }
+      }}>
+        <summary ref={trigger} aria-label={'Actions for '+evaluation.title}>⋮</summary>
+        <div className="evaluation-menu-items">{actions.map(([label,run]) => <button type="button" key={label} onClick={() => {
+          menu.current.open = false
+          trigger.current.focus()
+          run()
+        }}>{label}</button>)}</div>
+      </details>}
+    </div>
+    {canReview && expanded && <AttemptList id={evaluation.id} open={review}/>}
+  </article>
+}
+
+function EvaluationDialog({title,close,children}) {
+  const dialog = useRef(null)
+  useEffect(() => {
+    dialog.current.showModal()
+  },[])
+  return <dialog className="panel evaluation-dialog" ref={dialog} aria-label={title} onCancel={close}>
+    <div className="section-title"><h2>{title}</h2>
+      <button type="button" className="text-button" aria-label="Close dialog" onClick={close}>×</button></div>
+    {children}
+  </dialog>
+}
+
+function ProjectPicker({evaluation,close,start}) {
+  const [revision,setRevision] = useState(0)
+  const [selected,setSelected] = useState('')
+  const [upload,setUpload] = useState(false)
+  const {data,error} = useResource(() => api('/projects'),[revision],2500)
+  const project = data?.find(item => String(item.id) === selected)
+  return <EvaluationDialog title="Choose a project for this viva" close={close}>
+    <p>{evaluation.title}</p>
+    <Notice error>{error}</Notice>
+    {evaluation.accepting ? <>
+      <Form button="Continue to viva setup" disabled={project?.status !== 'READY'} run={() => start(project.id)}>
+        <Field label="Your uploaded projects"><select value={selected} onChange={event => setSelected(event.target.value)}>
+          <option value="">Choose a project</option>
+          {data?.map(item => <option key={item.id} value={item.id}>
+            {item.label}{item.revision ? ' ('+item.revision.slice(0,7)+')' : ''} · {date(item.created_at)} · {readable(item.status)}
+          </option>)}
+        </select></Field>
+        <Notice error>{project?.error}</Notice>
+        {selected && (!project || ['PENDING','PROCESSING'].includes(project.status)) && <Notice>Analyzing your project…</Notice>}
+      </Form>
+      <button type="button" className="text-button" aria-expanded={upload} onClick={() => setUpload(!upload)}>Upload a new project</button>
+      {upload && <Form secondary button="Upload project" run={async fields => {
+        if (!fields.get('file')?.size) fields.delete('file')
+        const project = await api('/projects','POST',fields)
+        setSelected(String(project.id))
+        setUpload(false)
+        setRevision(value => value + 1)
+      }}>
+        <Field label="Public GitHub URL" type="url" name="url" placeholder="https://github.com/owner/repository"/>
+        <Field label="Or upload a ZIP" type="file" name="file" accept=".zip"/>
+      </Form>}
+    </> : <Notice>The evaluation has closed.</Notice>}
+  </EvaluationDialog>
+}
+
 function AttemptList({id,open}) {
   const {data,error} = useResource(() => api('/evaluations/'+id+'/attempts'),[id],5000)
-  return <details><summary>Student attempts{data ? ' · ' + data.length : ''}</summary>
+  return <section className="evaluation-attempts" aria-label="Student attempts">
+    <h4>Student attempts{data ? ' · ' + data.length : ''}</h4>
     <Notice error>{error}</Notice>
+    {data?.length === 0 && <p className="muted">No students have started setup.</p>}
     <ul className="plain-list">{data?.map(item => <li key={item.id}>
       <div className="profile-identity"><Avatar profile={item} size="small"/><span>{item.name} <small className="muted">· {readable(item.state)}</small></span></div>
       {['EVALUATED','FINALIZED','INTERRUPTED','CLOSING'].includes(item.state)
         && <button className="text-button" onClick={() => open(item.id)}>Open review</button>}
     </li>)}</ul>
-  </details>
+  </section>
 }
 
 function MaterialRow({material}) {
@@ -143,7 +246,7 @@ function EvaluationForm({materials,run,draft}) {
         <Field label="Opens" type="datetime-local" name="opens" defaultValue={localTime(0,draft.opens_at)} required/>
         <Field label="Closes" type="datetime-local" name="closes" defaultValue={localTime(7,draft.closes_at)} required/>
       </div>
-      <label className="check"><input name="project" type="checkbox" defaultChecked={draft.requires_project ?? true}/> Use each student’s class project</label>
+      <label className="check"><input name="project" type="checkbox" defaultChecked={draft.requires_project ?? true}/> Require each student to choose a project for this viva</label>
       <Field label="Study material"><select name="syllabus" defaultValue={draft.syllabus_id ?? ""}><option value="">No syllabus selected</option>
         {materials.filter(item => item.status === 'READY' && item.kind === 'SYLLABUS').map(item =>
           <option key={item.id} value={item.id}>{item.label}</option>)}</select></Field>

@@ -95,6 +95,7 @@ export function Review({id,back}) {
       {data.reason === 'focus_limit' && <Notice>The exam ended after the third focus incident.</Notice>}
       {data.reason === 'submitted_early' && <Notice>The student submitted the viva early.</Notice>}
       {data.reason === 'gave_up' && <Notice>The student ended the viva early and kept answers already submitted.</Notice>}
+      {data.reason === 'evaluation_stopped' && <Notice>The teacher stopped the evaluation. Saved answers are included in this review.</Notice>}
       <section><h2>Answer evidence</h2><div className="stack">{data.turns.map(turn => <article className="panel" key={turn.id}>
         <div className="section-title"><p className="eyebrow">Question {turn.position} · {turn.label}</p>
           <span className="chip">{turn.points ?? '—'} / {turn.max_points}</span></div><h3>{turn.question}</h3>
@@ -121,6 +122,7 @@ export function Review({id,back}) {
           <ul className="plain-list">{data.events.map((event,index) => <li key={index}>{readable(event.kind)} <span>{date(event.occurred_at)}</span></li>)}</ul>}
       </section>
       <section className="panel"><h2>Finalize marks</h2>
+        {data.project_label && <ProjectEvidence key={id} path={path} label={data.project_label} revision={data.project_revision}/>}
         {['EVALUATED','FINALIZED'].includes(data.state) && <Form key={data.version} button="Save and release mark" run={async fields => {
           await api(path+'/finalize','POST',{version:data.version,mark:Number(fields.get('mark')),reason:fields.get('reason')})
           setRevision(revision+1)
@@ -134,6 +136,21 @@ export function Review({id,back}) {
       </section>
     </>}
   </>
+}
+
+function ProjectEvidence({path,label,revision}) {
+  const [open,setOpen] = useState(false)
+  return <details className="project-evidence" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>Project text · {label}{revision && ' · '+revision.slice(0,7)}</summary>
+    {open && <ProjectText path={path}/>}
+  </details>
+}
+
+function ProjectText({path}) {
+  const {data,error} = useResource(() => api(path+'/review/project'),[path])
+  if (error) return <Notice error>{error}</Notice>
+  if (!data) return <p className="muted" role="status">Loading project text…</p>
+  return <pre tabIndex={0} aria-label="Extracted project text">{data.text}</pre>
 }
 
 function formatDuration(milliseconds) {

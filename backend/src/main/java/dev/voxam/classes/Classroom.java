@@ -22,7 +22,7 @@ public class Classroom {
         return db.sql("""
             select c.id,c.name,c.section,c.color,a.name as teacher, c.teacher_id, a.avatar_id, a.photo_key as photo_version,
               (select min(e.closes_at) from evaluation e where e.class_id=c.id and e.published
-               and e.closes_at>now() and not exists
+               and e.stopped_at is null and e.closes_at>now() and not exists
                  (select 1 from attempt v where v.student_id=:user and v.evaluation_id=e.id and v.state in ('EVALUATED','FINALIZED'))) as next_due
             from classroom c join account a on a.id=c.teacher_id
             where :admin or c.teacher_id=:user or exists

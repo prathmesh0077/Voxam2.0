@@ -96,6 +96,31 @@ section > .section-title, details, .actions, fieldset { margin-bottom: .75rem; }
 details summary { cursor: pointer; min-height: 48px; align-content: center; color: var(--primary); }
 .stack { display: grid; gap: 14px; margin-bottom: 18px; }
 .stack > .panel { margin: 0; }
+.evaluation-list { gap: .65rem; margin-top: .75rem; }
+.evaluation { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.evaluation-row { display: flex; align-items: center; gap: clamp(.5rem, 2vw, 1rem); padding: .55rem clamp(.65rem, 2vw, 1rem); }
+.evaluation-icon { display: grid; place-items: center; flex: 0 0 2.35rem; height: 2.35rem; border-radius: 10px; color: var(--on-mist); background: var(--mist); font-size: 1.4rem; }
+.evaluation-info { flex: 1; min-width: 0; }
+.evaluation-info h3, .evaluation-info p { margin: 0; }
+.evaluation-info p { font-size: .85rem; }
+.evaluation-title { min-height: 0; padding: 0; border: 0; border-radius: 4px; font: inherit; text-align: left; }
+.evaluation-title:not(:disabled):hover { box-shadow: none; text-decoration: underline; color: var(--primary); }
+.evaluation-menu { position: relative; flex: none; }
+.evaluation-menu summary { display: grid; place-items: center; width: 44px; min-height: 44px; border-radius: var(--full); font-size: 1.45rem; list-style: none; }
+.evaluation-menu summary::-webkit-details-marker { display: none; }
+.evaluation-menu summary:hover, .evaluation-menu[open] summary { background: var(--mist); }
+.evaluation-menu-items { position: absolute; z-index: 2; right: 0; top: 100%; min-width: max-content; padding: .3rem; display: grid; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 8px 22px rgb(0 0 0 / .14); }
+.evaluation-menu-items button { min-height: 44px; border: 0; border-radius: 8px; text-align: left; }
+.evaluation-attempts { border-top: 1px solid var(--line); padding: .15rem 1rem .65rem; }
+.evaluation-attempts h4 { margin: .6rem 0 .25rem; }
+.evaluation-dialog { width: min(35rem, calc(100% - 2rem)); max-height: calc(100dvh - 2rem); margin: auto; color: var(--ink); }
+.evaluation-dialog::backdrop { background: rgb(14 24 19 / .53); }
+.project-evidence { margin-bottom: 1rem; }
+.project-evidence pre { max-height: 28rem; overflow: auto; }
+@media (max-width: 480px) {
+  .evaluation-icon { display: none; }
+  .evaluation-row > .chip { font-size: .73rem; }
+}
 .plain-list { padding: 0; margin: .5rem 0 0; list-style: none; }
 .plain-list li { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; padding: .7rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .chip { display: inline-block; font-size: .83rem; font-weight: 700; background: var(--mist); color: var(--on-mist); padding: .24rem .55rem; border-radius: 8px; margin-bottom: .4rem; }
@@ -240,8 +265,16 @@ audio { max-width: 100%; }
 
 .interview-stage { display: grid; justify-items: center; gap: clamp(12px, 2vw, 22px); padding: clamp(18px, 3vw, 34px); }
 .interview-agent { display: grid; justify-items: center; gap: .55rem; }
-.interview-agent .voice-agent { width: clamp(110px, 18vw, 184px); height: auto; }
-.interview-state { margin: 0; font-weight: 600; text-align: center; }
+.interview-avatar { position: relative; isolation: isolate; }
+.interview-agent .voice-agent { width: clamp(155px, 25vw, 250px); height: auto; }
+.interview-avatar::before { position: absolute; inset: 6%; z-index: -1; border: 2px solid var(--primary); border-radius: 50%; background: var(--mist); opacity: 0; content: ''; }
+.interview-agent[data-state="listening"] .interview-avatar::before { opacity: .7; }
+.interview-state { display: inline-flex; align-items: center; justify-content: center; gap: .55rem; margin: 0; padding: .3rem .75rem; font-weight: 700; text-align: center; }
+.interview-agent[data-state="listening"] .interview-state { background: var(--mist); color: var(--on-mist); border-radius: var(--full); }
+.listening-meter { display: inline-flex; align-items: center; gap: 3px; height: 16px; }
+.listening-meter i { width: 3px; height: 8px; border-radius: var(--full); background: currentColor; }
+.listening-meter i:nth-child(2) { height: 15px; }
+.listening-meter i:nth-child(3) { height: 11px; }
 .interview-question {
   box-sizing: border-box;
   width: min(100%, 760px);
@@ -251,19 +284,10 @@ audio { max-width: 100%; }
   text-align: center;
 }
 .interview-question h2 { margin: .25rem 0 0; max-width: 64ch; font-size: clamp(1.15rem, 2.7vw, 1.75rem); }
-.interview-controls { display: grid; gap: .7rem; }
-.interview-controls .field { margin: 0; }
-.interview-controls p, .interview-controls details { margin: 0; }
-.interview-toolbar { display: flex; align-items: end; flex-wrap: wrap; gap: .6rem 1rem; }
-.interview-toolbar .field { width: min(100%, 235px); }
-.interview-toolbar .recording-status { align-self: center; }
-.interview-playback, .answer-playback audio { display: block; width: min(100%, 430px); height: 42px; }
-.voice-transcript summary { cursor: pointer; color: var(--primary); }
-.recording-status { display: inline-flex; align-items: center; gap: .5rem; font-weight: 500; font-variant-numeric: tabular-nums; }
-.recording-status::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
-.recording-status.is-active { color: var(--error); }
-.end-viva { padding-top: .55rem; border-top: 1px solid var(--line); }
-.interview-confirm { display: grid; gap: .5rem; }
+.interview-controls { display: flex; align-items: start; justify-content: center; flex-wrap: wrap; gap: .7rem; }
+.interview-controls .field { flex: 0 0 100%; margin: 0; }
+.answer-playback audio { display: block; width: min(100%, 430px); height: 42px; }
+.interview-confirm { display: grid; gap: .5rem; padding: .75rem; }
 .interview-confirm .actions { margin: 0; }
 .review-title { margin: 0 0 .45rem; font-size: clamp(1.4rem, 3vw, 2.15rem); font-weight: 650; }
 .mark-history { margin-top: 1.35rem; }
@@ -280,6 +304,10 @@ audio { max-width: 100%; }
   .voice-agent { animation: agent-float 5.8s ease-in-out infinite; }
   .agent-eyes { animation: agent-blink 5.6s ease-in-out infinite; }
   .voice-agent[data-state="listening"] .agent-gaze { animation: agent-listening 4s ease-in-out infinite; }
+  .interview-agent[data-state="listening"] .interview-avatar::before { animation: listening-ring 1.7s ease-out infinite; }
+  .listening-meter i { animation: listening-level .8s ease-in-out infinite alternate; }
+  .listening-meter i:nth-child(2) { animation-delay: -.37s; }
+  .listening-meter i:nth-child(3) { animation-delay: -.64s; }
   .voice-agent[data-state="thinking"] .agent-cloud { animation: agent-pulse 2.3s ease-in-out infinite; }
   .voice-agent[data-state="speaking"][data-analyser="false"] .agent-mouth { animation: agent-voice .32s ease-in-out infinite alternate; }
 }
@@ -289,5 +317,7 @@ audio { max-width: 100%; }
 @keyframes agent-float { 0%, 100% { translate: 0 0; } 50% { translate: 0 -3px; } }
 @keyframes agent-blink { 0%, 91%, 100% { scale: 1 1; } 94%, 96% { scale: 1 .12; } }
 @keyframes agent-listening { 0%, 100% { translate: 0 0; } 50% { translate: 1.8px 0; } }
+@keyframes listening-ring { 0% { transform: scale(.96); opacity: .8; } 100% { transform: scale(1.13); opacity: .25; } }
+@keyframes listening-level { from { transform: scaleY(.55); } to { transform: scaleY(1); } }
 @keyframes agent-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .84; } }
 @keyframes agent-voice { from { transform: scale(.88,.26); } to { transform: scale(1.14,.94); } }

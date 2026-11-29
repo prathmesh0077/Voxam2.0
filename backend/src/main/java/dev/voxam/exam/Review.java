@@ -1,10 +1,12 @@
 package dev.voxam.exam;
 
+import dev.voxam.materials.Materials;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
+import java.io.IOException;
 import java.util.*;
 import static dev.voxam.Api.*;
 
@@ -13,10 +15,12 @@ import static dev.voxam.Api.*;
 public class Review {
     private final JdbcClient db;
     private final Exam exam;
+    private final Materials materials;
 
-    public Review(JdbcClient db,Exam exam) {
+    public Review(JdbcClient db,Exam exam,Materials materials) {
         this.db=db;
         this.exam=exam;
+        this.materials=materials;
     }
 
     @GetMapping("/evaluations/{id}/attempts")
@@ -34,9 +38,7 @@ public class Review {
     Map<String,Object> review(@PathVariable long id,HttpServletRequest request) {
         var teacher = user(request,"TEACHER");
         var result = new LinkedHashMap<>(authorized(id,teacher.id()));
-        if (!Set.of("EVALUATED","FINALIZED","INTERRUPTED","CLOSING").contains(result.get("state"))) {
-            throw conflict("Review is available after the student finishes.");
-        }
+        requireReviewable(result);
         result.put("ai_mark",exam.score(id));
         result.put("turns",db.sql("""
             select t.id,t.answer_id,t.id as question_id,a.student_id,t.position,t.question,t.language,t.transcript,t.answer_text,
@@ -54,6 +56,22 @@ public class Review {
             where r.attempt_id=? order by r.id
             """).param(id).query().listOfRows());
         return result;
+    }
+
+    @GetMapping("/attempts/{id}/review/project")
+    Map<String,String> project(@PathVariable long id,HttpServletRequest request) throws IOException {
+        requireReviewable(authorized(id,user(request,"TEACHER").id()));
+        String key = db.sql("""
+            select m.storage_key from attempt_source s join material m on m.id=s.material_id
+            where s.attempt_id=? and m.kind='PROJECT' and m.status='READY'
+            """).param(id).query(String.class).optional().orElseThrow(() -> missing());
+        return Map.of("text",materials.projectText(key));
+    }
+
+    private void requireReviewable(Map<String,Object> attempt) {
+        if (!Set.of("EVALUATED","FINALIZED","INTERRUPTED","CLOSING").contains(attempt.get("state"))) {
+            throw conflict("Review is available after the student finishes.");
+        }
     }
 
     @PostMapping("/attempts/{id}/finalize")
@@ -83,8 +101,12 @@ public class Review {
     @Transactional
     void restore(@PathVariable long id,HttpServletRequest request) {
         user(request,"ADMIN");
+        long evaluation = db.sql("select evaluation_id from attempt where id=?")
+            .param(id).query(Long.class).optional().orElseThrow(() -> missing());
+        exam.lockEvaluationForAttempt(evaluation);
         var attempt = exam.locked(id);
         if (!attempt.get("state").equals("INTERRUPTED")) throw conflict("This attempt is not interrupted.");
+        if (attempt.get("stopped_at") != null) throw conflict("The teacher stopped this evaluation.");
         try {
             db.sql("update attempt set state='PAUSED',paused_at=?,reason=null,version=version+1 where id=?")
                 .params(Exam.now(),id).update();
@@ -100,15 +122,21 @@ public class Review {
         user(request,"ADMIN");
         return db.sql("""
             select a.id,s.name,s.id as profile_id,s.avatar_id,s.photo_key as photo_version,e.title from attempt a join account s on s.id=a.student_id
-            join evaluation e on e.id=a.evaluation_id where a.state='INTERRUPTED' order by a.id desc
+            join evaluation e on e.id=a.evaluation_id where a.state='INTERRUPTED' and e.stopped_at is null order by a.id desc
             """).query().listOfRows();
     }
 
     private Map<String,Object> authorized(long attempt,long teacher) {
         return db.sql("""
-            select a.id,a.state,a.reason,a.version,a.final_mark,a.incidents,s.name,s.id as profile_id,s.avatar_id,s.photo_key as photo_version,e.title
+            select a.id,a.state,a.reason,a.version,a.final_mark,a.incidents,s.name,s.id as profile_id,s.avatar_id,
+              s.photo_key as photo_version,e.title,project.label as project_label,project.revision as project_revision
             from attempt a join account s on s.id=a.student_id join evaluation e on e.id=a.evaluation_id
-              join classroom c on c.id=e.class_id where a.id=? and c.teacher_id=?
+              join classroom c on c.id=e.class_id
+              left join lateral (
+                select m.label,m.revision from attempt_source src join material m on m.id=src.material_id
+                where src.attempt_id=a.id and m.kind='PROJECT'
+              ) project on true
+            where a.id=? and c.teacher_id=?
             """).params(attempt,teacher).query().listOfRows().stream().findFirst().orElseThrow(() -> missing());
     }
 }

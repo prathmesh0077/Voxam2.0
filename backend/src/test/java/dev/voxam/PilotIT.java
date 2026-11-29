@@ -109,15 +109,17 @@ class PilotIT {
             "<p:sld xmlns:p=\"urn:p\" xmlns:a=\"urn:a\"><a:t>Architecture and data validation</a:t></p:sld>");
         long syllabus = teacher.upload("/classes/"+classId+"/materials","syllabus.pptx",slides);
         byte[] project = zip("README.md","# Architecture\n\nThe service validates data before writing to the repository.");
-        student.upload("/classes/"+classId+"/submissions","project.zip",project);
-        second.upload("/classes/"+classId+"/submissions","project.zip",project);
-        for (var client : List.of(teacher,student,second)) {
-            var ready = waitFor(client,"/classes/"+classId+"/materials",body ->
-                body.size() >= 2 && java.util.stream.StreamSupport.stream(body.spliterator(),false)
-                    .allMatch(item -> !"PENDING".equals(item.path("status").asText()) &&
-                        !"PROCESSING".equals(item.path("status").asText())));
-            ready.forEach(item -> assertEquals("READY",item.path("status").asText(),item.toString()));
-        }
+        long firstProject = student.upload("/classes/"+classId+"/submissions","project.zip",project);
+        long secondProject = second.upload("/projects","project.zip",project);
+        long alternateProject = second.upload("/projects","alternate.zip",
+            zip("README.md","# Alternate project\n\nThe alternate project batches records."));
+        var ready = waitFor(second,"/projects",body -> body.size() == 2 &&
+            java.util.stream.StreamSupport.stream(body.spliterator(),false).allMatch(item -> "READY".equals(item.path("status").asText())));
+        assertEquals(alternateProject,ready.get(0).path("id").asLong());
+        assertEquals(1,student.call("GET","/projects",null,200).size());
+        teacher.call("GET","/projects",null,403);
+        assertEquals(1,teacher.call("GET","/classes/"+classId+"/materials",null,200).size());
+        teacher.call("GET","/materials/"+firstProject+"/preview",null,404);
         assertTrue(teacher.call("GET","/materials/"+syllabus+"/preview",null,200)
             .path("text").asText().contains("Architecture and data validation"));
         var settings = new java.util.HashMap<String,Object>(Map.of(
@@ -130,8 +132,12 @@ class PilotIT {
         long eval = evaluation.path("id").asLong();
         teacher.call("POST","/evaluations/"+eval+"/publish",null,200);
         var start = Map.of("consent",true,"fullscreen",true,"voice",false);
-        String first = prepare(student,eval);
-        String other = prepare(second,eval);
+        student.call("POST","/evaluations/"+eval+"/attempts",null,400);
+        student.call("POST","/evaluations/"+eval+"/attempts",Map.of("projectId",secondProject),409);
+        String first = prepare(student,eval,firstProject);
+        String other = prepare(second,eval,secondProject);
+        assertEquals(other,prepare(second,eval,alternateProject));
+        teacher.call("GET",first+"/review/project",null,409);
         student.call("POST",first+"/start",start,200);
         second.call("POST",other+"/start",start,409);
         second.call("GET",first,null,404);
@@ -143,6 +149,10 @@ class PilotIT {
         assertEquals("EVALUATED",closed.path("state").asText());
         assertEquals("focus_limit",closed.path("reason").asText());
         var review = teacher.call("GET",first+"/review",null,200);
+        assertEquals("project.zip",review.path("project_label").asText());
+        assertTrue(teacher.call("GET",first+"/review/project",null,200).path("text").asText()
+            .contains("The service validates data"));
+        second.call("GET",first+"/review/project",null,403);
         assertEquals(3,review.path("events").size());
         assertEquals(0,review.path("ai_mark").asInt());
         var mark = Map.of("mark",18,"version",review.path("version").asInt(),"reason","Teacher assessment");
@@ -203,15 +213,19 @@ class PilotIT {
         assertEquals(0,db.sql("select count(*) from audio_part where turn_id=?").param(turn).query(Integer.class).single());
         var anotherEval = teacher.call("POST","/classes/"+classId+"/evaluations",settings,200).path("id").asLong();
         teacher.call("POST","/evaluations/"+anotherEval+"/publish",null,200);
-        String attemptToLeave = prepare(second,anotherEval);
+        String attemptToLeave = prepare(second,anotherEval,alternateProject);
         second.call("POST",attemptToLeave+"/start",start,200);
         var gaveUp = second.call("POST",attemptToLeave+"/end",Map.of("action","give_up"),200);
         assertEquals("gave_up",gaveUp.path("reason").asText());
         assertEquals("EVALUATED",gaveUp.path("state").asText());
+        assertTrue(teacher.call("GET",attemptToLeave+"/review/project",null,200).path("text").asText()
+            .contains("The alternate project batches records"));
+        assertFalse(teacher.call("GET",other+"/review/project",null,200).path("text").asText()
+            .contains("The alternate project batches records"));
 
         long liveEval = teacher.call("POST","/classes/"+classId+"/evaluations",settings,200).path("id").asLong();
         teacher.call("POST","/evaluations/"+liveEval+"/publish",null,200);
-        String interview = prepare(second,liveEval);
+        String interview = prepare(second,liveEval,secondProject);
         var live = second.call("POST",interview+"/start",Map.of(
             "consent",true,"fullscreen",true,"voice",true,"devices",true,"liveInterview",true),200);
         assertTrue(live.path("live_interview").asBoolean());
@@ -250,6 +264,27 @@ class PilotIT {
             assertTrue(item.path("answer_text").asText().startsWith(edited));
             assertEquals(1,item.path("audio_count").asInt());
         }
+
+        long stoppedEval = teacher.call("POST","/classes/"+classId+"/evaluations",settings,200).path("id").asLong();
+        String evaluationPath = "/evaluations/"+stoppedEval;
+        teacher.call("POST",evaluationPath+"/publish",null,200);
+        String activeAttempt = prepare(second,stoppedEval,alternateProject);
+        String setupAttempt = prepare(student,stoppedEval,firstProject);
+        second.call("POST",activeAttempt+"/start",Map.of("consent",true,"fullscreen",true,"devices",true),200);
+        var stopTurn = waitFor(second,activeAttempt,body -> "READY".equals(body.path("turn").path("status").asText()));
+        String stopTurnPath = "/turns/"+stopTurn.path("turn").path("id").asLong();
+        second.call("POST",stopTurnPath+"/ready",null,200);
+        second.call("POST",stopTurnPath+"/recording/start",null,200);
+        second.wav(stopTurnPath+"/audio-parts/0",audio);
+        admin.call("POST",evaluationPath+"/stop",null,403);
+        teacher.call("POST",evaluationPath+"/stop",null,200);
+        teacher.call("POST",evaluationPath+"/stop",null,200);
+        student.call("POST",setupAttempt+"/start",start,409);
+        assertFalse(student.call("GET",setupAttempt,null,200).path("accepting").asBoolean());
+        var stopped = waitFor(second,activeAttempt,body -> "EVALUATED".equals(body.path("state").asText()));
+        assertEquals("evaluation_stopped",stopped.path("reason").asText());
+        assertEquals(1,teacher.call("GET",activeAttempt+"/review",null,200)
+            .path("turns").get(0).path("audio_count").asInt());
     }
 
     private JsonNode waitFor(Client client,String path,Predicate<JsonNode> ready) throws Exception {
@@ -272,8 +307,9 @@ class PilotIT {
         return bytes.toByteArray();
     }
 
-    private String prepare(Client student,long evaluation) throws Exception {
-        return "/attempts/"+student.call("POST","/evaluations/"+evaluation+"/attempts",null,200).path("id").asLong();
+    private String prepare(Client student,long evaluation,long project) throws Exception {
+        return "/attempts/"+student.call("POST","/evaluations/"+evaluation+"/attempts",Map.of("projectId",project),200)
+            .path("id").asLong();
     }
 
     private Client account(Client admin,String name,String role) throws Exception {

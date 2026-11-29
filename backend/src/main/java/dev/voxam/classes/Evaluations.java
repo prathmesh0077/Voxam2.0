@@ -27,9 +27,10 @@ public class Evaluations {
         classrooms.access(id, who);
         return db.sql("""
             select e.*, a.id as attempt_id, a.state as attempt_state, a.final_mark,
-              e.published and now() between e.opens_at and e.closes_at as accepting
+              e.published and e.stopped_at is null and now() between e.opens_at and e.closes_at as accepting,
+              now() > e.closes_at as expired
             from evaluation e left join attempt a on a.evaluation_id=e.id and a.student_id=?
-            where e.class_id=? and (e.published or ?) order by e.closes_at desc
+            where e.class_id=? and (e.published or ?) order by coalesce(e.stopped_at,e.closes_at) desc,e.id desc
             """).params(who.id(),id,!who.role().equals("STUDENT")).query().listOfRows();
     }
 

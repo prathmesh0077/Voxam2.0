@@ -64,22 +64,37 @@ public class Materials {
         classrooms.access(id, who);
         return db.sql("""
             select id,kind,label,digest,revision,status,error,created_at from material
-            where class_id=? and (kind='SYLLABUS' or owner_id=? or ?) order by id desc
-            """).params(id, who.id(), !who.role().equals("STUDENT")).query().listOfRows();
+            where class_id=? and kind='SYLLABUS' order by id desc
+            """).param(id).query().listOfRows();
+    }
+
+    @GetMapping("/projects")
+    List<Map<String, Object>> projects(HttpServletRequest request) {
+        var student = user(request, "STUDENT");
+        return db.sql("""
+            select id,label,revision,status,error,created_at from material
+            where owner_id=? and kind='PROJECT' order by id desc
+            """).param(student.id()).query().listOfRows();
     }
 
     @PostMapping("/classes/{id}/submissions")
     Map<String, Long> submit(@PathVariable long id, @RequestParam(required=false) MultipartFile file,
                              @RequestParam(required=false) String url, HttpServletRequest request) throws IOException {
+        classrooms.access(id, user(request, "STUDENT"));
+        return submit(file, url, request);
+    }
+
+    @PostMapping("/projects")
+    Map<String, Long> submit(@RequestParam(required=false) MultipartFile file,
+                             @RequestParam(required=false) String url, HttpServletRequest request) throws IOException {
         User who = user(request, "STUDENT");
-        classrooms.access(id, who);
         if ((file == null) == (url == null || url.isBlank())) throw bad("Choose one ZIP or public GitHub URL.");
-        if (file != null) return upload(id, who, "PROJECT", file, Set.of("zip"));
+        if (file != null) return upload(null, who, "PROJECT", file, Set.of("zip"));
         var match = REPO.matcher(url.strip());
         if (!match.matches()) throw bad("Enter a public github.com owner/repository URL.");
         String repo = match.group(1).replaceFirst("\\.git$", "");
         if (repo.endsWith("/.") || repo.endsWith("/..") || repo.endsWith("/")) throw bad("Invalid repository name.");
-        return Map.of("id", insert(id, who, "PROJECT", repo, token(20), repo));
+        return Map.of("id", insert(null, who, "PROJECT", repo, token(20), repo));
     }
 
     @PostMapping("/classes/{id}/materials")
@@ -92,11 +107,10 @@ public class Materials {
 
     @GetMapping("/materials/{id}/preview")
     Map<String, String> preview(@PathVariable long id, HttpServletRequest request) throws IOException {
-        User who = user(request);
-        var row = db.sql("select * from material where id=? and status='READY'").param(id).query().listOfRows().stream().findFirst()
+        User who = user(request,"TEACHER","ADMIN");
+        var row = db.sql("select * from material where id=? and kind='SYLLABUS' and status='READY'").param(id).query().listOfRows().stream().findFirst()
             .orElseThrow(() -> missing());
         classrooms.access((Long) row.get("class_id"), who);
-        if (who.role().equals("STUDENT") && !Objects.equals(who.id(), row.get("owner_id"))) throw missing();
         return Map.of("text", context(row, 8000, ""));
     }
 
@@ -105,7 +119,7 @@ public class Materials {
         return root.resolve(key);
     }
 
-    private Map<String, Long> upload(long id, User who, String kind, MultipartFile file, Set<String> allowed)
+    private Map<String, Long> upload(Long id, User who, String kind, MultipartFile file, Set<String> allowed)
         throws IOException {
         String name = Optional.ofNullable(file.getOriginalFilename()).orElse("").replace('\\', '/');
         name = name.substring(name.lastIndexOf('/') + 1);
@@ -120,7 +134,7 @@ public class Materials {
         return Map.of("id", insert(id, who, kind, name, key, null));
     }
 
-    private long insert(long id, User who, String kind, String name, String key, String repo) {
+    private long insert(Long id, User who, String kind, String name, String key, String repo) {
         return db.sql("""
             insert into material(class_id,owner_id,kind,label,storage_key,github_repo)
             values (:class,:owner,:kind,:label,:key,:repo) returning id
@@ -268,6 +282,15 @@ public class Materials {
                 Files.readString(folder.resolve(entry + ".txt")), limit - 30, topic)).append("\n\n");
         }
         return result.toString();
+    }
+
+    public String projectText(String storageKey) throws IOException {
+        Path folder = path(storageKey);
+        var text = new StringJoiner("\n\n");
+        for (String entry : CONTEXT_ORDER) {
+            text.add(entry + ".txt\n" + Files.readString(folder.resolve(entry + ".txt")));
+        }
+        return text.toString();
     }
 
     private static String prioritize(String text, int limit, String topic) {

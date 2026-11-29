@@ -32,7 +32,8 @@ public class Exam {
     }
 
     @PostMapping("/evaluations/{id}/attempts")
-    Map<String, Long> prepare(@PathVariable long id, HttpServletRequest request) {
+    Map<String, Long> prepare(@PathVariable long id, @RequestBody(required=false) Map<String,Object> body,
+                              HttpServletRequest request) {
         var student = user(request,"STUDENT");
         return tx.execute(status -> {
             var existing = db.sql("select id from attempt where evaluation_id=? and student_id=?")
@@ -40,7 +41,8 @@ public class Exam {
             if (existing.isPresent()) return Map.of("id",existing.get());
             var evaluation = db.sql("""
                 select e.* from evaluation e join membership m on m.class_id=e.class_id
-                where e.id=? and m.student_id=? and e.published and now() between e.opens_at and e.closes_at
+                where e.id=? and m.student_id=? and e.published and e.stopped_at is null
+                  and now() between e.opens_at and e.closes_at
                 for update of e
                 """).params(id,student.id()).query().listOfRows().stream().findFirst().orElseThrow(() -> missing());
             existing = db.sql("select id from attempt where evaluation_id=? and student_id=?")
@@ -49,18 +51,37 @@ public class Exam {
             List<Long> sources = new ArrayList<>();
             if (evaluation.get("syllabus_id") instanceof Long syllabus) sources.add(syllabus);
             if (Boolean.TRUE.equals(evaluation.get("requires_project"))) {
+                if (body == null) throw bad("Choose a project for this viva.");
+                long project = number(body,"projectId",1,Integer.MAX_VALUE);
                 sources.add(db.sql("""
-                    select id from material where class_id=? and owner_id=? and kind='PROJECT'
-                    order by id desc limit 1
-                    """).params(evaluation.get("class_id"),student.id()).query(Long.class).optional()
-                    .filter(project -> db.sql("select status from material where id=?").param(project)
-                        .query(String.class).single().equals("READY"))
-                    .orElseThrow(() -> conflict("Wait for your latest project submission to finish analysis.")));
+                    select id from material where id=? and owner_id=? and kind='PROJECT' and status='READY'
+                    """).params(project,student.id()).query(Long.class).optional()
+                    .orElseThrow(() -> conflict("Choose one of your projects that has finished analysis.")));
             }
             long attempt = db.sql("insert into attempt(evaluation_id,student_id) values (?,?) returning id")
                 .params(id,student.id()).query(Long.class).single();
             sources.forEach(source -> db.sql("insert into attempt_source values (?,?)").params(attempt,source).update());
             return Map.of("id",attempt);
+        });
+    }
+
+    @PostMapping("/evaluations/{id}/stop")
+    void stopEvaluation(@PathVariable long id, HttpServletRequest request) {
+        var teacher = user(request,"TEACHER");
+        tx.executeWithoutResult(status -> {
+            var evaluation = db.sql("""
+                select e.stopped_at,e.published and now() between e.opens_at and e.closes_at as accepting
+                from evaluation e join classroom c on c.id=e.class_id
+                where e.id=? and c.teacher_id=? for update of e
+                """).params(id,teacher.id()).query().listOfRows().stream().findFirst().orElseThrow(() -> missing());
+            if (evaluation.get("stopped_at") != null) return;
+            if (!Boolean.TRUE.equals(evaluation.get("accepting"))) throw conflict("Only open evaluations can be stopped.");
+            db.sql("update evaluation set stopped_at=now() where id=?").param(id).update();
+            var attempts = db.sql("""
+                select id from attempt where evaluation_id=? and state in ('IN_PROGRESS','EXTENDED','PAUSED','INTERRUPTED','AWAITING_END')
+                order by id for update
+                """).param(id).query(Long.class).list();
+            for (long attempt : attempts) close(locked(attempt),"evaluation_stopped");
         });
     }
 
@@ -81,6 +102,7 @@ public class Exam {
         }
         try {
             return tx.execute(status -> {
+                lockEvaluationForAttempt((Long) owned(id,student,false).get("evaluation_id"));
                 var attempt = owned(id,student,true);
                 if (!attempt.get("state").equals("SETUP")) return snapshot(attempt);
                 if (!Boolean.TRUE.equals(attempt.get("accepting"))) throw conflict("The evaluation window has closed.");
@@ -506,6 +528,10 @@ public class Exam {
         return db.sql(BASE + " where a.id=? for update of a").param(id).query().listOfRows().stream().findFirst().orElseThrow(() -> missing());
     }
 
+    void lockEvaluationForAttempt(long evaluation) {
+        db.sql("select id from evaluation where id=? for update").param(evaluation).query(Long.class).single();
+    }
+
     private Map<String,Object> owned(long id,User who,boolean lock) {
         return db.sql(BASE + """
             where a.id=? and a.student_id=? and exists
@@ -536,7 +562,9 @@ public class Exam {
 
     private Map<String,Object> snapshot(Map<String,Object> attempt) {
         var result = new LinkedHashMap<String,Object>();
-        for (String key : List.of("id","title","state","reason","incidents","voice","final_mark","stalled","live_interview")) result.put(key,attempt.get(key));
+        for (String key : List.of("id","title","state","reason","incidents","voice","final_mark","stalled","live_interview","accepting","stopped_at")) {
+            result.put(key,attempt.get(key));
+        }
         result.put("text_rehearsal",textRehearsal);
         result.put("running",attempt.get("clock_at") != null);
         var turn = latest(attempt);
@@ -598,7 +626,7 @@ public class Exam {
 
     private static final String BASE = """
         select a.*,e.title,e.class_id,e.pass_mark,e.initial_seconds,e.cap_seconds,e.difficulty,e.difficulty_floor,
-          now() between e.opens_at and e.closes_at as accepting
+          e.stopped_at,e.stopped_at is null and now() between e.opens_at and e.closes_at as accepting
         from attempt a join evaluation e on e.id=a.evaluation_id
         """;
 }

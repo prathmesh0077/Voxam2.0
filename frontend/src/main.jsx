@@ -33,11 +33,12 @@ export function Notice({children, error = false}) {
   return children ? <p role={error ? 'alert' : 'status'} className={error ? 'notice error' : 'notice'}>{children}</p> : null
 }
 
-export function Form({run, children, button, secondary = false}) {
+export function Form({run, children, button, secondary = false, disabled = false}) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   async function submit(event) {
     event.preventDefault()
+    if (busy || disabled) return
     const fields = new FormData(event.target)
     setError('')
     setBusy(true)
@@ -48,7 +49,7 @@ export function Form({run, children, button, secondary = false}) {
   return <form onSubmit={submit}>
     {children}
     <Notice error>{error}</Notice>
-    <button className={secondary ? 'secondary' : 'primary'} disabled={busy}>{busy ? 'Working…' : button}</button>
+    <button className={secondary ? 'secondary' : 'primary'} disabled={busy || disabled}>{busy ? 'Working…' : button}</button>
   </form>
 }
 
@@ -103,8 +104,8 @@ function Dashboard({user}) {
     .sort((a,b) => new Date(a.next_due) - new Date(b.next_due)) || []
   return <>
     <div className="page-title"><div><p className="eyebrow">Your workspace</p><h1>Classroom</h1></div>
-      {user.role !== 'ADMIN' && <button className="primary" onClick={() => setAction(!action)} aria-expanded={action}>
-        {teacher ? '+ Create class' : '+ Join class'}</button>}
+      <button className="primary" onClick={() => setAction(!action)} aria-expanded={action}>
+        {teacher ? '+ Create class' : '+ Join class'}</button>
     </div>
     <Notice error>{error}</Notice>
     <Notice>{message}</Notice>
@@ -130,8 +131,8 @@ function Dashboard({user}) {
       <div className="section-title grid-title"><h2 id="classes-label">Your classes</h2>
         {classes && <p className="muted">{classes.length} {classes.length === 1 ? 'class' : 'classes'}</p>}</div>
       {classes?.length === 0 && <div className="panel empty"><h3>No classes yet</h3>
-        <p className="muted">{teacher ? 'Create a class to schedule your first viva.' : user.role === 'ADMIN'
-          ? 'Classes will appear here when teachers create them.' : 'Enter a join code from your teacher to get started.'}</p></div>}
+        <p className="muted">{teacher ? 'Create a class to schedule your first viva.' :
+          'Enter a join code from your teacher to get started.'}</p></div>}
       <div className="class-grid">{classes?.map(item => <a key={item.id} href={'/classes/' + item.id} className={'class-card color-' + item.color}>
         <div className="class-banner"><span className="banner-print" aria-hidden="true"/><span className="class-section">{item.section}</span>
           <h3>{item.name}</h3></div>
@@ -170,13 +171,12 @@ function App() {
       }}/>
     </header>
     <nav className="nav" aria-label="Main navigation">
-      <a href="/classes" aria-current={!['admin','account'].includes(route) ? 'page' : undefined}><span aria-hidden="true">▦</span>Classes</a>
-      {user.role === 'ADMIN' && <a href="/admin" aria-current={route === 'admin' ? 'page' : undefined}><span aria-hidden="true">⚙</span>Admin</a>}
+      {user.role === 'ADMIN' ? <a href="/admin" aria-current="page"><span aria-hidden="true">⚙</span>Admin</a> :
+        <a href="/classes" aria-current={route !== 'account' ? 'page' : undefined}><span aria-hidden="true">▦</span>Classes</a>}
     </nav>
     <main className="page">
-      {route === 'account' && user.role !== 'ADMIN' ? <AccountSettings user={user}
+      {user.role === 'ADMIN' ? <Admin/> : route === 'account' ? <AccountSettings user={user}
         onSave={updated => setSession(previous => ({...previous,user:updated}))}/> :
-        route === 'admin' && user.role === 'ADMIN' ? <Admin/> :
         route === 'classes' && id ? <Classroom id={id} user={user}/> : <Dashboard user={user}/>}
     </main>
   </div>
