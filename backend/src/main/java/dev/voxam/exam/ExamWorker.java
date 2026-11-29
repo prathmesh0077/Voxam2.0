@@ -47,7 +47,10 @@ class ExamWorker {
               and t.status in ('QUESTION','TTS','TRANSLATE','TRANSCRIBE','GRADE','SCORED')
             order by a.id limit 1
             """).param(Exam.now()).query().listOfRows().stream().findFirst();
-        if (candidate.isEmpty()) return;
+        if (candidate.isEmpty()) {
+            liveTranscript();
+            return;
+        }
         var turn = candidate.get();
         long attempt = (Long)turn.get("attempt_id");
         long id = (Long)turn.get("id");
@@ -92,7 +95,7 @@ class ExamWorker {
         String criterion = criterion(turn);
         String context = context(attempt,criterion);
         var past = db.sql("""
-            select question,transcript from turn where attempt_id=? and status='SCORED'
+            select question,coalesce(answer_text,transcript) as transcript from turn where attempt_id=? and status='SCORED'
             order by position desc limit 4
             """).param(attempt).query().listOfRows().reversed();
         var history = new StringBuilder();
@@ -134,53 +137,98 @@ class ExamWorker {
         };
     }
 
+    private record Fragment(String storageKey, String transcript) {}
+
+    private List<Fragment> fragments(long turn) {
+        return db.sql("select storage_key,transcript from audio_part where turn_id=? order by sequence")
+            .param(turn).query(Fragment.class).list();
+    }
+
+    private void liveTranscript() {
+        var candidate = db.sql("""
+            select t.id,t.recording_take from turn t join attempt a on a.id=t.attempt_id
+            where a.state in ('IN_PROGRESS','EXTENDED') and t.status='READY'
+              and (t.stt_retry_at is null or t.stt_retry_at <= ?)
+              and (select count(*) from audio_part p where p.turn_id=t.id and p.transcript is null)
+                  >= case when t.recording then 4 else 1 end
+            order by t.id limit 1
+            """).param(Exam.now()).query().listOfRows().stream().findFirst();
+        if (candidate.isEmpty()) return;
+        var turn = candidate.get();
+        long id = (Long)turn.get("id");
+        try {
+            transcribePending(fragments(id),true);
+            db.sql("update turn set stt_retry_at=null where id=? and recording_take=?")
+                .params(id,turn.get("recording_take")).update();
+        } catch (RuntimeException e) {
+            db.sql("update turn set stt_retry_at=? where id=? and recording_take=?")
+                .params(Exam.now()+8000,id,turn.get("recording_take")).update();
+            LOG.info("live_transcription_unavailable turn={}",id);
+        }
+    }
+
     private Runnable transcript(long id) {
-        var rows = db.sql("select * from audio_part where turn_id=? order by sequence").param(id).query().listOfRows();
-        var parts = new ArrayList<String>();
+        boolean incomplete = false;
+        try {
+            transcribePending(fragments(id),false);
+        } catch (RuntimeException e) {
+            incomplete = true;
+            LOG.info("answer_transcription_incomplete turn={}",id);
+        }
+        String text = String.join(" ",fragments(id).stream().map(Fragment::transcript)
+            .filter(Objects::nonNull).filter(value -> !value.isBlank()).toList()).strip();
+        boolean partial = incomplete;
+        return () -> {
+            try {
+                String key = audio.consolidate(id);
+                db.sql("""
+                    update turn set transcript=?,answer_text=coalesce(answer_text,?),answer_audio_key=?,
+                      stt_incomplete=?,status='GRADE' where id=?
+                    """).params(text,text,key,partial,id).update();
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        };
+    }
+
+    private void transcribePending(List<Fragment> fragments,boolean singleBatch) {
+        var batch = new ArrayList<Fragment>();
         var buffers = new ArrayList<byte[]>();
         int size = 0;
-        var sequences = new ArrayList<Integer>();
-        for (var part : rows) {
-            if (part.get("transcript") instanceof String saved) {
-                if (!buffers.isEmpty()) throw new IllegalStateException("Out-of-order transcript");
-                parts.add(saved);
-                continue;
-            }
-            byte[] wav = audio.read((String)part.get("storage_key"));
-            if (size + wav.length - 44 > 640_000) {
-                parts.add(transcribeBatch(id,buffers,sequences,size));
+        int limit = singleBatch ? 192_000 : 640_000;
+        for (var part : fragments) {
+            if (part.transcript() != null) continue;
+            byte[] wav = audio.read(part.storageKey());
+            if (!batch.isEmpty() && size + wav.length - 44 > limit) {
+                transcribeBatch(batch,buffers,size);
+                if (singleBatch) return;
                 buffers.clear();
-                sequences.clear();
+                batch.clear();
                 size = 0;
             }
             buffers.add(wav);
-            sequences.add((Integer)part.get("sequence"));
+            batch.add(part);
             size += wav.length - 44;
         }
-        if (!buffers.isEmpty()) parts.add(transcribeBatch(id,buffers,sequences,size));
-        String text = String.join(" ",parts).strip();
-        return () -> db.sql("update turn set transcript=?,status='GRADE' where id=?").params(text,id).update();
+        if (!batch.isEmpty()) transcribeBatch(batch,buffers,size);
     }
 
-    private String transcribeBatch(long id,List<byte[]> buffers,List<Integer> sequences,int size) {
-        var merged = java.nio.ByteBuffer.allocate(44+size).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-        merged.put(buffers.getFirst(),0,44);
-        merged.putInt(4,36+size);
-        merged.putInt(40,size);
+    private void transcribeBatch(List<Fragment> batch,List<byte[]> buffers,int size) {
+        var merged = java.nio.ByteBuffer.allocate(44+size);
+        merged.put(ExamAudio.wavHeader(buffers.getFirst(),size));
         for (byte[] wav : buffers) merged.put(wav,44,wav.length-44);
         String text = stt.transcribe(merged.array());
         tx.executeWithoutResult(status -> {
-            for (int i=0; i<sequences.size(); i++) {
-                db.sql("update audio_part set transcript=? where turn_id=? and sequence=? and transcript is null")
-                    .params(i==0 ? text : "",id,sequences.get(i)).update();
+            for (int i=0; i<batch.size(); i++) {
+                db.sql("update audio_part set transcript=? where storage_key=? and transcript is null")
+                    .params(i==0 ? text : "",batch.get(i).storageKey()).update();
             }
         });
-        return text;
     }
 
     private Runnable grade(long attempt,long id,Map<String,Object> turn) throws IOException {
         String criterion = criterion(turn);
-        String transcript = (String)turn.get("transcript");
+        String transcript = Objects.toString(turn.get("answer_text"),Objects.toString(turn.get("transcript"),""));
         var award = transcript.isBlank()
             ? new LanguageModel.Award(0,"No intelligible answer was transcribed.",true)
             : llm.grade(criterion,(Integer)turn.get("max_points"),(String)turn.get("question"),
@@ -188,7 +236,7 @@ class ExamWorker {
         return () -> {
             db.sql("insert into evidence(turn_id,points,justification) values (?,?,?) on conflict do nothing")
                 .params(id,award.points(),award.justification()).update();
-            db.sql("update turn set uncertainty=?,status='SCORED' where id=?").params(award.uncertain(),id).update();
+            db.sql("update turn set uncertainty=?,status='SCORED' where id=?").params(award.uncertain() || Boolean.TRUE.equals(turn.get("stt_incomplete")),id).update();
         };
     }
 
@@ -228,17 +276,22 @@ class ExamWorker {
                 LOG.warn("audio_purge_failed turn={}",item.get("turn_id"));
             }
         }
-        var questions = db.sql("""
-            select t.id,t.question_audio_key from turn t join attempt a on a.id=t.attempt_id
+        purgeRecordings("question_audio_key");
+        purgeRecordings("answer_audio_key");
+    }
+
+    private void purgeRecordings(String column) {
+        var recordings = db.sql("""
+            select t.id,t.%s as storage_key from turn t join attempt a on a.id=t.attempt_id
             where a.state in ('EVALUATED','FINALIZED','INTERRUPTED') and a.updated_at < now()-interval '30 days'
-              and t.question_audio_key is not null
-            """).query().listOfRows();
-        for (var item : questions) {
+              and t.%s is not null
+            """.formatted(column,column)).query().listOfRows();
+        for (var item : recordings) {
             try {
-                audio.delete((String)item.get("question_audio_key"));
-                db.sql("update turn set question_audio_key=null where id=?").param(item.get("id")).update();
+                audio.delete((String)item.get("storage_key"));
+                db.sql("update turn set "+column+"=null where id=?").param(item.get("id")).update();
             } catch (IOException e) {
-                LOG.warn("question_audio_purge_failed turn={}",item.get("id"));
+                LOG.warn("expired_audio_purge_failed turn={}",item.get("id"));
             }
         }
     }

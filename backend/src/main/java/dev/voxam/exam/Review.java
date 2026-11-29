@@ -39,9 +39,10 @@ public class Review {
         }
         result.put("ai_mark",exam.score(id));
         result.put("turns",db.sql("""
-            select t.id,t.position,t.question,t.language,t.transcript,t.uncertainty,t.difficulty,
+            select t.id,t.position,t.question,t.language,t.transcript,t.answer_text,t.stt_incomplete,t.uncertainty,t.difficulty,
               c.label,c.description,c.points as max_points,e.points,e.justification,
-              (select count(*) from audio_part p where p.turn_id=t.id) as audio_count
+              case when t.answer_audio_key is not null then 1 else
+                (select count(*) from audio_part p where p.turn_id=t.id) end as audio_count
             from turn t join criterion c on c.id=t.criterion_id left join evidence e on e.turn_id=t.id
             where t.attempt_id=? and t.question is not null order by t.position
             """).param(id).query().listOfRows());

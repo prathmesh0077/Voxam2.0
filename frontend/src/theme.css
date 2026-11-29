@@ -237,3 +237,33 @@ audio { max-width: 100%; }
 @media (max-width: 480px) {
   .account-facts div { grid-template-columns: 1fr; }
 }
+
+.examiner-heading { display: flex; align-items: center; gap: clamp(14px, 3vw, 25px); margin-bottom: 1rem; }
+.examiner-heading h2 { margin-bottom: 0; }
+.examiner-avatar { flex: 0 0 clamp(70px, 14vw, 112px); }
+.examiner-avatar svg { display: block; width: 100%; }
+.robot-halo { fill: var(--mist); }
+.robot-shell { fill: var(--sage-banner); stroke: var(--primary); stroke-width: 2; }
+.robot-ear { fill: var(--primary); }
+.robot-screen { fill: var(--surface); }
+.robot-eyes, .robot-mouth { fill: var(--primary); }
+.robot-signal { fill: var(--primary); opacity: .65; }
+.robot-outline, .robot-smile { stroke: var(--primary); stroke-width: 2.5; stroke-linecap: round; }
+.robot-eyes, .robot-mouth { transform-box: fill-box; transform-origin: center; }
+.robot-mouth { display: none; }
+.is-speaking .robot-smile { display: none; }
+.is-speaking .robot-mouth { display: initial; }
+@media (prefers-reduced-motion: no-preference) {
+  .robot-eyes { animation: robot-blink 5.8s infinite; }
+  .is-speaking .robot-mouth { animation: robot-speech .34s cubic-bezier(.4,0,.6,1) infinite alternate; }
+}
+@keyframes robot-blink { 0%, 91%, 100% { transform: scaleY(1); } 94%, 96% { transform: scaleY(.12); } }
+@keyframes robot-speech { from { transform: scaleY(.27) scaleX(1.08); } to { transform: scaleY(1.1) scaleX(.85); } }
+.voice-review { display: grid; gap: .65rem; margin-block: .9rem; }
+.voice-review audio { display: block; width: min(100%, 410px); }
+.voice-transcript summary { cursor: pointer; color: var(--primary); }
+.recording-status { display: inline-flex; align-items: center; gap: .55rem; font-weight: 500; font-variant-numeric: tabular-nums; }
+.recording-status::before { content: ''; flex: 0 0 10px; height: 10px; border-radius: 50%; background: currentColor; }
+.recording-status.is-active { color: var(--error); }
+.end-viva { margin-top: .8rem; }
+.end-viva [role="group"] { margin-top: .6rem; }

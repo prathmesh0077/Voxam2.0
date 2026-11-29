@@ -16,7 +16,7 @@ export function wav(samples) {
 }
 
 export class Recorder {
-  static async open(upload) {
+  static async open(upload,onInterrupted) {
     const stream = await navigator.mediaDevices.getUserMedia({audio:{channelCount:1},video:false})
     const context = new AudioContext({sampleRate:16000})
     try {
@@ -27,6 +27,7 @@ export class Recorder {
       silent.gain.value = 0
       node.connect(silent).connect(context.destination)
       const recorder = new Recorder(stream,context,source,node,upload)
+      for (const track of stream.getAudioTracks()) track.addEventListener('ended', () => onInterrupted?.())
       await context.resume()
       return recorder
     } catch (error) {
@@ -67,6 +68,12 @@ export class Recorder {
   }
 
   async stop() {
+    this.stopping ??= this.closeMicrophone()
+    await this.stopping
+    await this.drain()
+  }
+
+  async closeMicrophone() {
     if (this.context.state !== 'closed') {
       try {
         this.source.disconnect()
@@ -80,7 +87,6 @@ export class Recorder {
         await this.context.close()
       }
     }
-    await this.drain()
   }
 
   cancel() {

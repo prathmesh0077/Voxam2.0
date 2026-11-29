@@ -93,13 +93,19 @@ export function Review({id,back}) {
         <div><p className="muted">Teacher’s final mark</p><strong className="score">{data.final_mark ?? '—'}</strong></div>
       </section>
       {data.reason === 'focus_limit' && <Notice>The exam ended after the third focus incident.</Notice>}
+      {data.reason === 'submitted_early' && <Notice>The student submitted the viva early.</Notice>}
+      {data.reason === 'gave_up' && <Notice>The student ended the viva early and kept answers already submitted.</Notice>}
       <section><h2>Answer evidence</h2><div className="stack">{data.turns.map(turn => <article className="panel" key={turn.id}>
         <div className="section-title"><p className="eyebrow">Question {turn.position} · {turn.label}</p>
           <span className="chip">{turn.points ?? '—'} / {turn.max_points}</span></div><h3>{turn.question}</h3>
         <p className="muted">{turn.description} · Difficulty {turn.difficulty}</p>
-        <h4>Transcript</h4><blockquote dir="auto">{turn.transcript || 'No transcript available.'}</blockquote>
+        <h4>Submitted answer</h4><blockquote dir="auto">{(turn.answer_text ?? turn.transcript) || 'No text submitted.'}</blockquote>
+        {(turn.audio_count > 0 || turn.stt_incomplete || turn.answer_text !== null) && <>
+          <h4>Speech transcript</h4><blockquote dir="auto">{turn.transcript || 'No transcript available.'}</blockquote>
+          {turn.stt_incomplete && <Notice>Speech recognition could not transcribe the entire recording.</Notice>}
+        </>}
         {turn.audio_count > 0 && <details><summary>Play recorded answer</summary>
-          <AudioAnswer turn={turn}/></details>}
+          <audio controls preload="none" aria-label="Complete answer recording" src={'/api/turns/'+turn.id+'/answer-audio'}/></details>}
         <h4>AI assessment</h4><p>{turn.justification || 'Assessment unavailable.'}</p>
         {turn.uncertainty && <Notice>Check this answer against the rubric before assigning marks.</Notice>}
       </article>)}</div></section>
@@ -121,13 +127,4 @@ export function Review({id,back}) {
       </section>
     </>}
   </>
-}
-
-function AudioAnswer({turn}) {
-  const [part,setPart] = useState(0)
-  return <div className="actions"><audio controls preload="none" aria-label={'Answer audio segment '+(part+1)}
-    src={'/api/turns/'+turn.id+'/audio/'+part} onEnded={() => {if (part+1 < turn.audio_count) setPart(part+1)}}/>
-    <button className="secondary" disabled={part===0} onClick={() => setPart(part-1)}>Previous</button>
-    <span>{part+1} / {turn.audio_count}</span>
-    <button className="secondary" disabled={part+1 >= turn.audio_count} onClick={() => setPart(part+1)}>Next</button></div>
 }

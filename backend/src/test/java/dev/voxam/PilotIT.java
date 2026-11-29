@@ -162,20 +162,52 @@ class PilotIT {
             .putShort((short)2).putShort((short)16).putInt(0x61746164).putInt(2).putShort((short)0).array();
         second.wav(turnPath+"/audio-parts/0",audio);
         second.wav(turnPath+"/audio-parts/0",audio);
+        var reset = second.call("POST",turnPath+"/recording/reset?take=0", null,200);
+        assertEquals(1,reset.path("turn").path("recording_take").asInt());
+        assertEquals(0,reset.path("turn").path("next_part").asInt());
+        second.call("POST",turnPath+"/recording/start",null,200);
+        for (short value=0;value<4;value++) {
+            ByteBuffer.wrap(audio).order(ByteOrder.LITTLE_ENDIAN).putShort(44,value);
+            second.wav(turnPath+"/audio-parts/"+value+"?take=1",audio);
+        }
+        var liveTranscript = waitFor(second,other,body -> body.path("turn").path("live_transcript").asText().contains("validates"));
+        assertEquals(4,liveTranscript.path("turn").path("next_part").asInt());
+        String edited = "I checked the input and then wrote the result.";
+        second.call("PUT",turnPath+"/draft?take=1",Map.of("answer",edited),200);
         long attemptId = active.path("id").asLong();
         db.sql("update attempt set heartbeat_at=? where id=?").params(System.currentTimeMillis()-13000,attemptId).update();
         var paused = second.call("POST",other+"/heartbeat",null,200);
         assertEquals("PAUSED",paused.path("state").asText());
-        assertEquals(1,paused.path("turn").path("next_part").asInt());
+        assertEquals(4,paused.path("turn").path("next_part").asInt());
+        assertEquals(edited,paused.path("turn").path("answer_draft").asText());
         second.call("POST",other+"/resume",Map.of("fullscreen",true),200);
         second.call("POST",turnPath+"/ready",null,200);
-        db.sql("update attempt set elapsed_ms=15000 where id=?").param(attemptId).update();
-        second.call("POST",turnPath+"/finish",Map.of(),200);
+        second.call("POST",turnPath+"/recording/stop?take=1",null,200);
+        var closing = second.call("POST",other+"/end",Map.of("action","submit","take",1,"turnId",turn),200);
+        assertEquals("submitted_early",closing.path("reason").asText());
         waitFor(second,other,body -> body.path("state").asText().equals("EVALUATED"));
         var graded = teacher.call("GET",other+"/review",null,200);
         assertEquals(100,graded.path("ai_mark").asInt());
         assertTrue(graded.path("turns").get(0).path("transcript").asText().contains("validates"));
+        assertEquals(edited,graded.path("turns").get(0).path("answer_text").asText());
         assertEquals(1,graded.path("turns").get(0).path("audio_count").asInt());
+        var audioRequest = mvc.perform(request(org.springframework.http.HttpMethod.GET,"/api"+turnPath+"/answer-audio")
+            .session(teacher.session)).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.request().asyncStarted())
+            .andReturn();
+        var recording = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch(audioRequest))
+            .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+        var pcm = ByteBuffer.wrap(recording).order(ByteOrder.LITTLE_ENDIAN);
+        assertEquals(52,recording.length);
+        assertEquals(8,pcm.getInt(40));
+        for (int i=0;i<4;i++) assertEquals(i,pcm.getShort(44+i*2));
+        assertEquals(0,db.sql("select count(*) from audio_part where turn_id=?").param(turn).query(Integer.class).single());
+        var anotherEval = teacher.call("POST","/classes/"+classId+"/evaluations",settings,200).path("id").asLong();
+        teacher.call("POST","/evaluations/"+anotherEval+"/publish",null,200);
+        String attemptToLeave = prepare(second,anotherEval);
+        second.call("POST",attemptToLeave+"/start",start,200);
+        var gaveUp = second.call("POST",attemptToLeave+"/end",Map.of("action","give_up"),200);
+        assertEquals("gave_up",gaveUp.path("reason").asText());
+        assertEquals("EVALUATED",gaveUp.path("state").asText());
     }
 
     private JsonNode waitFor(Client client,String path,Predicate<JsonNode> ready) throws Exception {

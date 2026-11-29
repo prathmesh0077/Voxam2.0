@@ -165,7 +165,7 @@ public class Exam {
             var attempt = turnOwner(id,student);
             var turn = current(id,attempt);
             if (!LIVE.contains(attempt.get("state")) || !turn.get("status").equals("READY")
-                || Boolean.TRUE.equals(turn.get("recording"))) throw conflict("Finish your answer before changing language.");
+                || (Boolean.TRUE.equals(turn.get("recording")) || nextPart(id) > 0)) throw conflict("Finish your answer before changing language.");
             if (language.equals(turn.get("language"))) return;
             stopClock(attempt,now());
             db.sql("""
@@ -187,15 +187,63 @@ public class Exam {
         });
     }
 
-    @PutMapping(value="/turns/{id}/audio-parts/{sequence}",consumes="audio/wav")
-    void saveAudio(@PathVariable long id,@PathVariable int sequence,HttpServletRequest request) throws java.io.IOException {
+    @PostMapping("/turns/{id}/recording/stop")
+    void stopRecording(@PathVariable long id,@RequestParam int take,HttpServletRequest request) {
         var student = user(request,"STUDENT");
-        byte[] wav = request.getInputStream().readNBytes(650_001);
-        audio.validate(wav);
         tx.executeWithoutResult(status -> {
             var attempt = turnOwner(id,student);
             var turn = current(id,attempt);
-            if (sequence < 0 || sequence >= 550) throw bad("Recording part exceeds the limit.");
+            if (Objects.equals(turn.get("recording_take"),take)) {
+                db.sql("update turn set recording=false where id=?").param(id).update();
+            }
+        });
+    }
+
+    @PostMapping("/turns/{id}/recording/reset")
+    Map<String,Object> resetRecording(@PathVariable long id,@RequestParam int take,HttpServletRequest request) {
+        var student = user(request,"STUDENT");
+        return tx.execute(status -> {
+            var attempt = turnOwner(id,student);
+            var turn = current(id,attempt);
+            if (!LIVE.contains(attempt.get("state")) || !"READY".equals(turn.get("status"))) {
+                throw conflict("This question is no longer accepting a new recording.");
+            }
+            if (Objects.equals(turn.get("recording_take"),take)) {
+                audio.discardParts(id);
+                db.sql("""
+                    update turn set recording=false, recording_take=recording_take+1, answer_text=null, stt_retry_at=null
+                    where id=?
+                    """).param(id).update();
+            }
+            return snapshot(attempt);
+        });
+    }
+
+    @PutMapping("/turns/{id}/draft")
+    void saveDraft(@PathVariable long id,@RequestParam int take,@RequestBody Map<String,Object> body,HttpServletRequest request) {
+        var student = user(request,"STUDENT");
+        String text = editedText(body);
+        tx.executeWithoutResult(status -> {
+            var attempt = turnOwner(id,student);
+            var turn = latest(attempt);
+            if (LIVE.contains(attempt.get("state")) && Objects.equals(turn.get("id"),id)
+                && "READY".equals(turn.get("status")) && Objects.equals(turn.get("recording_take"),take)) {
+                db.sql("update turn set answer_text=? where id=?").params(text,id).update();
+            }
+        });
+    }
+
+    @PutMapping(value="/turns/{id}/audio-parts/{sequence}",consumes="audio/wav")
+    void saveAudio(@PathVariable long id,@PathVariable int sequence,@RequestParam(defaultValue="0") int take,HttpServletRequest request) throws java.io.IOException {
+        var student = user(request,"STUDENT");
+        byte[] wav = request.getInputStream().readNBytes(650_001);
+        audio.validate(wav);
+        if (wav.length > 32_044) throw bad("Recording data exceeded one second.");
+        tx.executeWithoutResult(status -> {
+            var attempt = turnOwner(id,student);
+            var turn = current(id,attempt);
+            if (!Objects.equals(turn.get("recording_take"),take)) throw conflict("This recording has been replaced.");
+            if (sequence < 0 || sequence >= 5500) throw bad("Recording part exceeds the limit.");
             var previous = db.sql("select digest from audio_part where turn_id=? and sequence=?")
                 .params(id,sequence).query(String.class).optional();
             if (previous.isPresent()) {
@@ -221,17 +269,59 @@ public class Exam {
         var student = user(request,"STUDENT");
         tx.executeWithoutResult(status -> {
             var attempt = turnOwner(id,student);
+            var priorStatus = db.sql("select status from turn where id=?").param(id).query(String.class).single();
+            if (Set.of("TRANSCRIBE","GRADE","SCORED").contains(priorStatus)) return;
             var turn = current(id,attempt);
-            if (Set.of("TRANSCRIBE","GRADE","SCORED").contains(turn.get("status"))) return;
             if (!LIVE.contains(attempt.get("state")) || !turn.get("status").equals("READY")
                 || attempt.get("clock_at") == null) throw conflict("This question is not accepting answers.");
             boolean voice = Boolean.TRUE.equals(attempt.get("voice"));
             if (voice && nextPart(id) == 0) throw bad("Record an answer before finishing.");
             String answer = voice ? null : field(body,"answer",6000);
             stopClock(attempt,now());
-            if (voice) db.sql("update turn set status='TRANSCRIBE',recording=false where id=?").param(id).update();
+            if (voice) {
+                if (body.containsKey("take") && !Objects.equals(turn.get("recording_take"),body.get("take"))) {
+                    throw conflict("This recording has been replaced.");
+                }
+                db.sql("update turn set status='TRANSCRIBE',recording=false,answer_text=coalesce(?,answer_text) where id=?")
+                    .params(editedText(body),id).update();
+            }
             else db.sql("update turn set status='GRADE',transcript=? where id=?").params(answer,id).update();
         });
+    }
+
+    @PostMapping("/attempts/{id}/end")
+    Map<String,Object> end(@PathVariable long id,@RequestBody Map<String,Object> body,HttpServletRequest request) {
+        var student = user(request,"STUDENT");
+        String action = field(body,"action",10);
+        if (!Set.of("submit","give_up").contains(action)) throw bad("Choose whether to submit or give up.");
+        return tx.execute(status -> {
+            var attempt = owned(id,student,true);
+            if (!LIVE.contains(attempt.get("state")) && !"PAUSED".equals(attempt.get("state"))) return snapshot(attempt);
+            var turn = latest(attempt);
+            if ("READY".equals(turn.get("status"))) {
+                long turnId = (Long)turn.get("id");
+                if ("give_up".equals(action)) {
+                    audio.discardParts(turnId);
+                    db.sql("update turn set status='SKIPPED',recording=false,answer_text=null where id=?").param(turnId).update();
+                } else if (body.get("turnId") instanceof Number currentId && currentId.longValue() == turnId) {
+                    String answer = editedText(body);
+                    if (Boolean.TRUE.equals(attempt.get("voice")) && Objects.equals(turn.get("recording_take"),body.get("take"))
+                        && body.containsKey("answer")) {
+                        db.sql("update turn set answer_text=? where id=?").params(answer,turnId).update();
+                    } else if (!Boolean.TRUE.equals(attempt.get("voice")) && answer != null && !answer.isBlank()) {
+                        db.sql("update turn set transcript=?,status='GRADE' where id=?").params(answer,turnId).update();
+                    }
+                }
+            }
+            close(attempt,"submit".equals(action) ? "submitted_early" : "gave_up");
+            return snapshot(owned(id,student,true));
+        });
+    }
+
+    private static String editedText(Map<String,Object> body) {
+        if (!body.containsKey("answer")) return null;
+        if (!(body.get("answer") instanceof String answer) || answer.length() > 6000) throw bad("The answer must be at most 6000 characters.");
+        return answer.strip();
     }
 
     @PostMapping("/attempts/{id}/retry")
@@ -279,6 +369,9 @@ public class Exam {
                 if (!turn.isEmpty() && nextPart((Long) turn.get("id")) > 0) {
                     db.sql("update turn set status='TRANSCRIBE',recording=false where id=? and status='READY'")
                         .param(turn.get("id")).update();
+                } else if (turn.get("answer_text") instanceof String answer && !answer.isBlank()) {
+                    db.sql("update turn set status='GRADE',recording=false where id=? and status='READY'")
+                        .param(turn.get("id")).update();
                 } else {
                     if (!turn.isEmpty()) db.sql("update turn set status='SKIPPED',recording=false where id=?").param(turn.get("id")).update();
                     advance(locked((Long) attempt.get("id")));
@@ -315,11 +408,13 @@ public class Exam {
         var turn = latest(attempt);
         String next = "EVALUATED";
         if (!turn.isEmpty() && !Set.of("SCORED","SKIPPED").contains(turn.get("status"))) {
-            boolean pending = Set.of("TRANSCRIBE","GRADE").contains(turn.get("status")) || nextPart((Long)turn.get("id")) > 0;
-            next = pending ? "CLOSING" : "EVALUATED";
-            if (!Set.of("TRANSCRIBE","GRADE").contains(turn.get("status"))) {
+            boolean processing = Set.of("TRANSCRIBE","GRADE").contains(turn.get("status"));
+            boolean recorded = nextPart((Long)turn.get("id")) > 0;
+            boolean typed = turn.get("answer_text") instanceof String answer && !answer.isBlank();
+            next = processing || recorded || typed ? "CLOSING" : "EVALUATED";
+            if (!processing) {
                 db.sql("update turn set status=?,recording=false where id=?")
-                    .params(pending ? "TRANSCRIBE" : "SKIPPED",turn.get("id")).update();
+                    .params(recorded ? "TRANSCRIBE" : typed ? "GRADE" : "SKIPPED",turn.get("id")).update();
             }
         }
         db.sql("update attempt set state=?,reason=?,version=version+1 where id=?").params(next,reason,id).update();
@@ -397,6 +492,15 @@ public class Exam {
             for (String key : List.of("id","position","question","language","status","audio_fallback","recording")) visible.put(key,turn.get(key));
             visible.put("has_audio",turn.get("question_audio_key") != null);
             visible.put("next_part",nextPart((Long)turn.get("id")));
+            visible.put("recording_take",turn.get("recording_take"));
+            if ("READY".equals(turn.get("status"))) {
+                visible.put("answer_draft",turn.get("answer_text"));
+                visible.put("recognition_unavailable",turn.get("stt_retry_at") != null);
+                visible.put("live_transcript",db.sql("""
+                    select coalesce(left(string_agg(transcript,' ' order by sequence)
+                      filter (where transcript<>''),6000),'') from audio_part where turn_id=?
+                    """).param(turn.get("id")).query(String.class).single());
+            }
             result.put("turn",visible);
         }
         return result;
