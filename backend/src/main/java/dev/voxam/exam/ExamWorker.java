@@ -71,9 +71,13 @@ class ExamWorker {
                 var latest = exam.latest(row);
                 if (!Objects.equals(latest.get("id"),id) || !Objects.equals(latest.get("status"),stage)) return;
                 publish.run();
-                db.sql("update attempt set retry_at=null,rate_limit_until=null,stalled=false where id=?").param(attempt).update();
+                db.sql("""
+                    update attempt set retry_at=null,rate_limit_until=null,stalled=false,
+                      clock_at=case when state in ('IN_PROGRESS','EXTENDED') then coalesce(clock_at,?) else clock_at end
+                    where id=?
+                    """).params(Exam.now(),attempt).update();
                 if (stage.equals("GRADE") || stage.equals("SCORED")) {
-                    if (Set.of("IN_PROGRESS","EXTENDED","CLOSING").contains(row.get("state"))) exam.advance(row);
+                    if (Set.of("IN_PROGRESS","EXTENDED","CLOSING").contains(row.get("state"))) exam.advance(exam.locked(attempt));
                 }
             });
         } catch (Exception e) {
@@ -83,6 +87,7 @@ class ExamWorker {
                 var latest = exam.latest(row);
                 if (!Objects.equals(latest.get("id"),id) || !Objects.equals(latest.get("status"),stage)) return;
                 if (e instanceof LanguageModel.RateLimited limit) {
+                    if (row.get("clock_at") != null) exam.stopClock(row,Exam.now());
                     db.sql("update attempt set rate_limit_until=?,retry_at=null,stalled=false where id=?")
                         .params(Exam.now()+limit.retryAfterMillis(),attempt).update();
                 } else if (stage.equals("TTS")) {

@@ -253,7 +253,12 @@ class PilotIT {
         assertFalse(teacher.call("GET",other+"/review/project",null,200).path("text").asText()
             .contains("The alternate project batches records"));
 
+        settings.put("initialSeconds",45);
+        settings.put("maxQuestions",2);
         long liveEval = teacher.call("POST","/classes/"+classId+"/evaluations",settings,200).path("id").asLong();
+        assertEquals(2,teacher.call("GET","/evaluations/"+liveEval+"/draft",null,200).path("max_questions").asInt());
+        settings.remove("maxQuestions");
+        settings.put("initialSeconds",15);
         teacher.call("POST","/evaluations/"+liveEval+"/publish",null,200);
         String interview = prepare(second,liveEval,secondProject);
         doThrow(new LanguageModel.RateLimited(2500)).doCallRealMethod().when(languageModel)
@@ -261,6 +266,7 @@ class PilotIT {
         var live = second.call("POST",interview+"/start",Map.of(
             "consent",true,"fullscreen",true,"voice",true,"devices",true,"liveInterview",true),200);
         assertTrue(live.path("live_interview").asBoolean());
+        assertTrue(live.path("running").asBoolean());
         var backingOff = waitFor(second,interview,body -> body.path("rate_limit_wait_ms").asLong() > 0);
         assertFalse(backingOff.path("stalled").asBoolean());
         assertFalse(backingOff.path("running").asBoolean());
@@ -277,13 +283,12 @@ class PilotIT {
             assertNotEquals(priorTurn,question);
             priorTurn = question;
             String questionPath = "/turns/"+question;
+            assertTrue(view.path("running").asBoolean());
+            second.call("POST",questionPath+"/recording/start",null,409);
             second.call("POST",questionPath+"/ready",null,200);
             second.call("POST",questionPath+"/recording/start",null,200);
             ByteBuffer.wrap(audio).order(ByteOrder.LITTLE_ENDIAN).putShort(44,(short)position);
             second.wav(questionPath+"/audio-parts/0",audio);
-            if (position==2) {
-                db.sql("update attempt set elapsed_ms=60000 where id=?").param(live.path("id").asLong()).update();
-            }
             second.call("POST",questionPath+"/finish",Map.of("take",0),200);
             var correction = waitFor(second,interview,body -> "REVIEW".equals(body.path("turn").path("status").asText()));
             assertTrue(correction.path("turn").path("has_answer_audio").asBoolean());
@@ -291,7 +296,8 @@ class PilotIT {
             db.sql("update turn set review_until=0 where id=?").param(question).update();
             second.call("POST",interview+"/heartbeat",null,200);
         }
-        waitFor(second,interview,body -> "AWAITING_END".equals(body.path("state").asText()));
+        var reachedQuestionLimit = waitFor(second,interview,body -> "AWAITING_END".equals(body.path("state").asText()));
+        assertEquals("question_limit",reachedQuestionLimit.path("reason").asText());
         teacher.call("GET",interview+"/review",null,409);
         assertEquals("EVALUATED",second.call("POST",interview+"/end",Map.of("action","complete"),200).path("state").asText());
         var interviewReview = teacher.call("GET",interview+"/review",null,200).path("turns");
@@ -345,6 +351,25 @@ class PilotIT {
         assertEquals("evaluation_stopped",stopped.path("reason").asText());
         assertEquals(1,teacher.call("GET",activeAttempt+"/review",null,200)
             .path("turns").get(0).path("audio_count").asInt());
+
+        long timed = teacher.call("POST",evaluations,settings,200).path("id").asLong();
+        teacher.call("POST","/evaluations/"+timed+"/publish",null,200);
+        String timedAttempt = prepare(second,timed,alternateProject);
+        var started = second.call("POST",timedAttempt+"/start",Map.of(
+            "consent",true,"fullscreen",true,"devices",true,"liveInterview",true),200);
+        var readingQuestion = waitFor(second,timedAttempt,body -> "READY".equals(body.path("turn").path("status").asText()));
+        assertTrue(readingQuestion.path("running").asBoolean());
+        assertTrue(readingQuestion.path("remaining_ms").asLong() < started.path("remaining_ms").asLong());
+        db.sql("update attempt set clock_at=? where id=?").params(System.currentTimeMillis()-16_000,started.path("id").asLong()).update();
+        var extended = second.call("POST",timedAttempt+"/heartbeat",null,200);
+        assertEquals("EXTENDED",extended.path("state").asText());
+        assertEquals(readingQuestion.path("turn").path("id"),extended.path("turn").path("id"));
+        db.sql("update attempt set clock_at=? where id=?").params(System.currentTimeMillis()-61_000,started.path("id").asLong()).update();
+        var timeLimit = second.call("POST",timedAttempt+"/heartbeat",null,200);
+        assertEquals("EVALUATED",timeLimit.path("state").asText());
+        assertEquals("time_limit",timeLimit.path("reason").asText());
+        assertFalse(timeLimit.path("running").asBoolean());
+        teacher.call("POST","/evaluations/"+timed+"/stop",null,200);
 
         settings.put("opensAt",Instant.now().plusSeconds(3600).toString());
         settings.put("closesAt",Instant.now().plusSeconds(7200).toString());

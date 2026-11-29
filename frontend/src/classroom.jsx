@@ -90,7 +90,7 @@ export function Classroom({id,user}) {
     </nav>
     <Notice>{message}</Notice><Notice error>{error || evaluations.error || materials.error}</Notice>
     {(tab === 'Evaluations' || history) && <section>
-      <div className="section-title"><h2>{tab}</h2>
+      <div className="section-title evaluations-heading"><h2>{tab}</h2>
         {teacher && !history && <button className="primary" onClick={() => setCreate(create ? null : {})} aria-expanded={!!create}>+ Schedule evaluation</button>}</div>
       {create && !history && <EvaluationForm key={create.id ?? "new"} draft={create} materials={materials.data || []} run={async body => {
         if (create.id) await api('/evaluations/'+create.id,'PATCH',body)
@@ -114,7 +114,7 @@ export function Classroom({id,user}) {
         close={() => setPicker(null)} start={project => start(picker,project)}/>}
       {stopping && <ClassroomDialog title="Stop evaluation?" close={() => setStopping(null)}>
         <p><strong>{stopping.title}</strong> will close immediately. Active vivas will end and saved answers will be available for review.</p>
-        <Form button="Stop evaluation" run={async () => {
+        <Form className="stop-evaluation-form" button="Stop evaluation" run={async () => {
           await api('/evaluations/'+stopping.id+'/stop','POST')
           setStopping(null)
           setMessage('Evaluation stopped.')
@@ -206,6 +206,7 @@ function EvaluationInfo({evaluation,teacher,close}) {
         <dd>{date(evaluation.stopped_at || evaluation.closes_at)}</dd></div>
       <div><dt>Based on</dt><dd>{material}</dd></div>
       <div><dt>Time limit</dt><dd>{Math.ceil(evaluation.cap_seconds / 60)} minutes</dd></div>
+      {evaluation.max_questions != null && <div><dt>Question limit</dt><dd>{evaluation.max_questions}</dd></div>}
       {!teacher && evaluation.attempt_state && <div><dt>Your attempt</dt><dd>{readable(evaluation.attempt_state)}</dd></div>}
       {!teacher && evaluation.attempt_state === 'FINALIZED' && <div><dt>Your mark</dt><dd>{evaluation.final_mark} / 100</dd></div>}
     </dl>
@@ -335,6 +336,7 @@ function EvaluationForm({materials,run,draft}) {
       closesAt: new Date(fields.get('closes')).toISOString(), requiresProject: fields.has('project'),
       syllabusId: Number(fields.get('syllabus')) || null, passMark: Number(fields.get('pass')),
       initialSeconds: Number(fields.get('initial')) * 60, capSeconds: Number(fields.get('cap')) * 60,
+      maxQuestions: fields.get('maxQuestions') ? Number(fields.get('maxQuestions')) : null,
       difficulty: Number(fields.get('difficulty')), difficultyFloor: Number(fields.get('floor')),
       criteria: Array.from({length:count}, (_,i) => ({label:fields.get('label'+i),
         description:fields.get('descriptor'+i),points:Number(fields.get('points'+i))})),
@@ -350,8 +352,9 @@ function EvaluationForm({materials,run,draft}) {
           <option key={item.id} value={item.id}>{item.label}</option>)}</select></Field>
       <div className="form-grid">
         <Field label="Pass mark out of 100" name="pass" type="number" defaultValue={draft.pass_mark ?? 50} min={1} max={100} required/>
-        <Field label="Initial minutes" name="initial" type="number" defaultValue={draft.initial_seconds ? draft.initial_seconds / 60 : 7} min={1} max={60} required/>
-        <Field label="Maximum minutes" name="cap" type="number" defaultValue={draft.cap_seconds ? draft.cap_seconds / 60 : 12} min={1} max={90} required/>
+        <Field label="Initial oral minutes" name="initial" type="number" defaultValue={draft.initial_seconds ? draft.initial_seconds / 60 : 7} min={1} max={60} required/>
+        <Field label="Maximum oral minutes" name="cap" type="number" defaultValue={draft.cap_seconds ? draft.cap_seconds / 60 : 12} min={1} max={90} required/>
+        <Field label="Maximum questions (optional)" name="maxQuestions" type="number" defaultValue={draft.max_questions ?? ''} min={1} max={100}/>
         <Difficulty initial={draft.difficulty}/>
         <Field label="Minimum difficulty (1–5)" name="floor" type="number" defaultValue={draft.difficulty_floor ?? 1} min={1} max={5} required/>
       </div>

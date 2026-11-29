@@ -121,13 +121,14 @@ details summary { cursor: pointer; min-height: 48px; align-content: center; colo
 .stack { display: grid; gap: 14px; margin-bottom: 18px; }
 .stack > .panel { margin: 0; }
 .evaluation-list { gap: .65rem; margin-top: .75rem; }
+.section-title.evaluations-heading { margin-block: 1rem 1.35rem; }
 .evaluation { min-width: 0; border-radius: var(--radius); background: var(--surface); }
 .evaluation-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .3rem clamp(.75rem, 2vw, 1.2rem); }
 .evaluation-row h3 { min-width: 0; margin: 0; font-size: 1.05rem; }
 .evaluation-title { min-height: 44px; padding: 0; border: 0; border-radius: 4px; background: transparent; font: inherit; text-align: left; overflow-wrap: anywhere; }
 .evaluation-title:not(:disabled):hover { box-shadow: none; text-decoration: underline; color: var(--primary); }
-.evaluation-menu { position: relative; flex: none; }
-.evaluation-menu summary { display: grid; place-items: center; width: 44px; min-height: 44px; border-radius: var(--full); font-size: 1.45rem; list-style: none; }
+.evaluation-menu { position: relative; flex: none; margin: 0; }
+.evaluation-menu summary { display: grid; place-items: center; width: 44px; min-height: 44px; border-radius: var(--full); font-size: 1.45rem; line-height: 1; list-style: none; }
 .evaluation-menu summary::-webkit-details-marker { display: none; }
 .evaluation-menu summary:hover, .evaluation-menu[open] summary { background: var(--mist); }
 .evaluation-menu-items { position: absolute; z-index: 2; right: 0; top: 100%; min-width: max-content; padding: .3rem; display: grid; background: var(--surface-raised); border-radius: var(--radius); box-shadow: var(--popup-shadow); }
@@ -137,6 +138,8 @@ details summary { cursor: pointer; min-height: 48px; align-content: center; colo
 .classroom-dialog { width: min(35rem, calc(100% - 2rem)); max-height: calc(100dvh - 2rem); margin: auto; background: var(--surface-raised); color: var(--ink); box-shadow: var(--popup-shadow); }
 .classroom-dialog > .section-title { margin-bottom: .65rem; }
 .classroom-dialog::backdrop { background: rgb(14 24 19 / .53); }
+.stop-evaluation-form { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; margin-top: 1rem; }
+.stop-evaluation-form .notice { flex-basis: 100%; order: 1; }
 .evaluation-facts { display: grid; gap: .6rem; margin: .75rem 0 0; }
 .evaluation-facts > div { display: grid; grid-template-columns: minmax(5.75rem, 30%) 1fr; gap: .6rem; }
 .evaluation-facts dt { font-weight: 500; }
@@ -313,11 +316,13 @@ audio { max-width: 100%; }
 .interview-question h2 { margin: .25rem 0 0; max-width: 64ch; font-size: clamp(1.15rem, 2.7vw, 1.75rem); }
 .interview-controls { display: flex; align-items: start; justify-content: center; flex-wrap: wrap; gap: .7rem; }
 .interview-controls .field { flex: 0 0 100%; margin: 0; }
-.answer-playback audio { display: block; width: min(100%, 430px); height: 42px; }
+.answer-playback audio { display: block; width: min(100%, 430px); height: 42px; border-radius: var(--radius); overflow: hidden; }
 .interview-confirm { display: grid; gap: .5rem; padding: .75rem; }
 .interview-confirm .actions { margin: 0; }
 .review-title { margin: 0 0 .45rem; font-size: clamp(1.4rem, 3vw, 2.15rem); font-weight: 650; }
+.review-back { padding-inline-start: 0; }
 .mark-history { margin-top: 1.35rem; }
+.mark-history-meta { margin-inline-start: auto; }
 .answer-playback { display: grid; gap: .45rem; margin: .8rem 0; }
 .answer-playback p { margin: 0; }
 .voice-agent { display: block; overflow: visible; }

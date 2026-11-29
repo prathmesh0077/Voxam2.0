@@ -96,6 +96,7 @@ public class Evaluations {
         int initial = number(body,"initialSeconds",15,3600);
         int difficulty = number(body,"difficulty",1,5);
         int cap = number(body,"capSeconds",initial,5400);
+        Integer maxQuestions = body.get("maxQuestions") == null ? null : number(body,"maxQuestions",1,100);
         if (!(body.get("criteria") instanceof List<?> entries) || entries.isEmpty() || entries.size() > 12) {
             throw bad("Add between 1 and 12 rubric criteria.");
         }
@@ -110,16 +111,16 @@ public class Evaluations {
         if (rubric.stream().mapToInt(Rule::points).sum() != 100) throw bad("Rubric points must add up to 100.");
         var statement = existing == null ? db.sql("""
             insert into evaluation(class_id,title,opens_at,closes_at,requires_project,syllabus_id,
-              pass_mark,initial_seconds,cap_seconds,difficulty,difficulty_floor)
-            values (:class,:title,:opens,:closes,:project,:syllabus,:pass,:initial,:cap,:difficulty,:floor) returning id
+              pass_mark,initial_seconds,cap_seconds,difficulty,difficulty_floor,max_questions)
+            values (:class,:title,:opens,:closes,:project,:syllabus,:pass,:initial,:cap,:difficulty,:floor,:maxQuestions) returning id
             """).param("class",id) : db.sql("""
             update evaluation set title=:title,opens_at=:opens,closes_at=:closes,requires_project=:project,
               syllabus_id=:syllabus,pass_mark=:pass,initial_seconds=:initial,cap_seconds=:cap,
-              difficulty=:difficulty,difficulty_floor=:floor where id=:id returning id
+              difficulty=:difficulty,difficulty_floor=:floor,max_questions=:maxQuestions where id=:id returning id
             """).param("id",existing);
         long evaluation = statement.param("title",field(body,"title",150)).param("opens",opens).param("closes",closes)
             .param("project",project).param("syllabus",syllabus).param("pass",number(body,"passMark",1,100))
-            .param("initial",initial).param("cap",cap).param("difficulty",difficulty)
+            .param("initial",initial).param("cap",cap).param("difficulty",difficulty).param("maxQuestions",maxQuestions)
             .param("floor",number(body,"difficultyFloor",1,difficulty)).query(Long.class).single();
         if (existing != null) db.sql("delete from criterion where evaluation_id=?").param(evaluation).update();
         for (Rule rule : rubric) {

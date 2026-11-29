@@ -83,7 +83,7 @@ export function Review({id,back}) {
   const path = '/attempts/'+id
   const {data,error} = useResource(() => api(path+'/review'),[id,revision],5000)
   return <>
-    <button className="text-button back" onClick={back}>Back to classroom</button>
+    <button className="text-button back review-back" onClick={back}>Back to classroom</button>
     <Notice error>{error}</Notice>
     {data && <>
       <div className="page-title"><div><p className="review-title">{data.title}</p><h1 className="profile-identity"><Avatar profile={data} size="navbar"/>{data.name}</h1></div>
@@ -131,8 +131,8 @@ export function Review({id,back}) {
           <Field label="Reason for this mark"><textarea name="reason" rows={2} maxLength={1000} required/></Field>
         </Form>}
         {data.revisions.length > 0 && <><h3 className="mark-history">Mark history</h3><ul className="plain-list">{data.revisions.map((item,index) =>
-          <li key={index}><div>{item.before_mark} → {item.after_mark} · {item.reason}
-            <small className="muted profile-identity"><Avatar profile={item} size="small"/>{item.name} · {date(item.created_at)}</small></div></li>)}</ul></>}
+          <li key={index}><span>{item.before_mark} → {item.after_mark} · {item.reason}</span>
+            <small className="muted profile-identity mark-history-meta"><Avatar profile={item} size="small"/>{item.name} · {date(item.created_at)}</small></li>)}</ul></>}
       </section>
     </>}
   </>

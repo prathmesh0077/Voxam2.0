@@ -33,6 +33,7 @@ export function ExamRoom({id}) {
   const [answer,setAnswer] = useState('')
   const [audioBlocked,setAudioBlocked] = useState(false)
   const [reading,setReading] = useState(false)
+  const [openedTurn,setOpenedTurn] = useState(null)
   const [time,setTime] = useState(Date.now())
   const live = useRef()
   const player = useRef()
@@ -117,6 +118,8 @@ export function ExamRoom({id}) {
   async function ready(turnId) {
     try {
       await api('/turns/'+turnId+'/ready','POST')
+      if (live.current?.turn?.id !== turnId || !LIVE.includes(live.current.state)) return
+      setOpenedTurn(turnId)
       setReading(false)
       setAudioBlocked(false)
       refresh()
@@ -154,6 +157,7 @@ export function ExamRoom({id}) {
   }
 
   function play(turn) {
+    setOpenedTurn(null)
     setAudioBlocked(false)
     microphoneEnabled(false)
     player.current?.pause()
@@ -216,6 +220,7 @@ export function ExamRoom({id}) {
       player.current?.pause()
       setReading(false)
       setSpeaking(false)
+      setOpenedTurn(null)
     }
     if (!['SETUP',...ACTIVE].includes(snap.state)) {
       micStream.current?.getTracks().forEach(track => track.stop())
@@ -378,9 +383,10 @@ export function ExamRoom({id}) {
 
   useEffect(() => {
     if (!snap?.voice || !snap.running || !LIVE.includes(snap.state) || turn?.status !== 'READY' ||
-        reading || muted || network || !document.fullscreenElement || capturePending.current || captureListening.current) return
+        openedTurn !== turn.id || reading || muted || network || !document.fullscreenElement
+        || capturePending.current || captureListening.current) return
     startListening(turn)
-  },[snap?.state,snap?.running,turn?.id,turn?.status,reading,muted,network])
+  },[snap?.state,snap?.running,turn?.id,turn?.status,openedTurn,reading,muted,network])
 
   async function toggleMute() {
     setMicError('')
@@ -403,12 +409,18 @@ export function ExamRoom({id}) {
     }
   }
 
-  const remaining = snap ? snap.remaining_ms - (snap.running && !network ? Math.max(0,time-snap.received) : 0) : 0
+  const sinceSnapshot = snap?.running ? Math.max(0,time-snap.received) : 0
+  const remaining = (snap?.remaining_ms ?? 0) - sinceSnapshot
+  const hardExpired = snap?.running && snap.hard_remaining_ms <= sinceSnapshot
+  const checkpointReached = snap?.running && remaining <= 0
   useEffect(() => {
-    const deadlineLeft = snap?.live_interview ? snap.hard_remaining_ms - (time-snap.received) : remaining
-    if (!snap?.voice || !snap.running || deadlineLeft > 0 || !recording || !recorder.current || capturePending.current) return
-    automaticFinish(recorder.current,turn)
-  },[remaining,recording,time])
+    if (hardExpired) {
+      player.current?.pause()
+      captureBlocked.current = true
+      microphoneEnabled(false)
+    }
+    if (checkpointReached || hardExpired) refresh()
+  },[checkpointReached,hardExpired])
 
   async function endViva(action) {
     microphoneEnabled(false)
@@ -498,7 +510,7 @@ export function ExamRoom({id}) {
         {!snap.voice && turn?.status === 'READY' && LIVE.includes(snap.state) && <>
           <Field label="Your answer"><textarea rows={4} maxLength={6000} value={answer}
             onChange={event => setAnswer(event.target.value)}/></Field>
-          <button className="primary" disabled={busy || !snap.running || network || !answer.trim()}
+          <button className="primary" disabled={busy || !snap.running || hardExpired || openedTurn !== turn.id || network || !answer.trim()}
             onClick={() => task(async () => {await api(turnPath+'/finish','POST',{answer}); refresh()})}>Send answer</button>
         </>}
         {!endAction ? <button className="text-button" disabled={busy || network} onClick={() => setEndAction('give_up')}>Give up</button> :
@@ -515,6 +527,7 @@ export function ExamRoom({id}) {
     {snap.state === 'AWAITING_END' && <section className="panel">
       <h2>{snap.reason === 'focus_limit' ? 'Interview closed' : 'Interview complete'}</h2>
       <p>{snap.reason === 'focus_limit' ? 'The focus limit was reached. End the interview to send your saved answers.'
+        : snap.reason === 'question_limit' ? 'You reached the question limit. End the interview to send your saved answers.'
         : 'End the interview when you are ready to send your saved answers for teacher review.'}</p>
       <button className="primary" disabled={busy || network} onClick={() => task(() => endViva('complete'))}>End interview</button>
     </section>}
@@ -524,6 +537,7 @@ export function ExamRoom({id}) {
       {snap.state === 'FINALIZED' ? <p className="score">{snap.final_mark} / 100</p> :
         <p>{snap.state === 'INTERRUPTED' ? 'Ask your administrator to restore the attempt.' :
           snap.reason === 'evaluation_stopped' ? 'Your teacher stopped this evaluation. Saved answers will be available for review.' :
+          snap.reason === 'time_limit' ? 'The oral time limit was reached. Your teacher can review your saved answers.' :
           snap.state === 'CLOSING' ? 'Your saved answer is being processed.' :
           snap.reason === 'focus_limit' ? 'The focus limit was reached. Your teacher can review the recorded answers.' :
           'Your teacher will review the assessment and release your mark.'}</p>}

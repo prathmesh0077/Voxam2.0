@@ -34,7 +34,7 @@ export function Notice({children, error = false}) {
   return children ? <p role={error ? 'alert' : 'status'} className={error ? 'notice error' : 'notice'}>{children}</p> : null
 }
 
-export function Form({run, children, button, secondary = false, disabled = false}) {
+export function Form({run, children, button, secondary = false, disabled = false, className}) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   async function submit(event) {
@@ -47,7 +47,7 @@ export function Form({run, children, button, secondary = false, disabled = false
     catch (failure) {setError(failure.message)}
     finally {setBusy(false)}
   }
-  return <form onSubmit={submit}>
+  return <form className={className} onSubmit={submit}>
     {children}
     <Notice error>{error}</Notice>
     <button className={secondary ? 'secondary' : 'primary'} disabled={busy || disabled}>{busy ? 'Working…' : button}</button>
