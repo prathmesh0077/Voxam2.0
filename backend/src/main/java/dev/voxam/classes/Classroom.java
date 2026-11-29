@@ -1,0 +1,108 @@
+package dev.voxam.classes;
+
+import dev.voxam.Api.User;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.*;
+import java.util.concurrent.ThreadLocalRandom;
+import static dev.voxam.Api.*;
+
+@RestController
+@RequestMapping("/api/classes")
+public class Classroom {
+    private final JdbcClient db;
+
+    public Classroom(JdbcClient db) { this.db = db; }
+
+    @GetMapping
+    List<Map<String, Object>> classes(HttpServletRequest request) {
+        User who = user(request);
+        return db.sql("""
+            select c.id,c.name,c.section,c.color,a.name as teacher,
+              (select min(e.closes_at) from evaluation e where e.class_id=c.id and e.published
+               and e.closes_at>now() and not exists
+                 (select 1 from attempt v where v.student_id=:user and v.evaluation_id=e.id and v.state in ('EVALUATED','FINALIZED'))) as next_due
+            from classroom c join account a on a.id=c.teacher_id
+            where :admin or c.teacher_id=:user or exists
+              (select 1 from membership m where m.class_id=c.id and m.student_id=:user)
+            order by c.name
+            """).param("admin", who.role().equals("ADMIN")).param("user", who.id()).query().listOfRows();
+    }
+
+    @GetMapping("/{id}")
+    Map<String, Object> detail(@PathVariable long id, HttpServletRequest request) {
+        return access(id, user(request));
+    }
+
+    public Map<String, Object> access(long id, User who) {
+        return db.sql("""
+            select c.id,c.name,c.section,c.color,a.name as teacher,c.teacher_id
+            from classroom c join account a on a.id=c.teacher_id where c.id=?
+              and (? or c.teacher_id=? or exists
+                   (select 1 from membership where class_id=c.id and student_id=?))
+            """).params(id, who.role().equals("ADMIN"), who.id(), who.id()).query().listOfRows().stream().findFirst().orElseThrow(() -> missing());
+    }
+
+    @PostMapping
+    Map<String, Object> create(@RequestBody Map<String, Object> body, HttpServletRequest request) {
+        User who = user(request, "TEACHER");
+        String code = token(8);
+        long id = db.sql("insert into classroom(teacher_id,name,section,code_hash,color) values (?,?,?,?,?) returning id")
+            .params(who.id(), field(body,"name",120), field(body,"section",100), hash(code),
+                ThreadLocalRandom.current().nextInt(5)).query(Long.class).single();
+        return Map.of("id", id, "code", code);
+    }
+
+    @PostMapping("/join")
+    Map<String, Object> join(@RequestBody Map<String, Object> body, HttpServletRequest request) {
+        User who = user(request,"STUDENT");
+        long id = db.sql("select id from classroom where code_hash=?")
+            .param(hash(field(body,"code",50).toLowerCase(Locale.ROOT))).query(Long.class).optional().orElseThrow(() -> missing());
+        db.sql("insert into membership values (?,?) on conflict do nothing").params(id, who.id()).update();
+        return Map.of("id", id);
+    }
+
+    @PostMapping("/{id}/join-code/rotate")
+    Map<String, String> rotate(@PathVariable long id, HttpServletRequest request) {
+        User who = user(request,"TEACHER");
+        String code = token(8);
+        if (db.sql("update classroom set code_hash=? where id=? and teacher_id=?")
+            .params(hash(code), id, who.id()).update() == 0) throw missing();
+        return Map.of("code",code);
+    }
+
+    @GetMapping("/{id}/members")
+    List<Map<String, Object>> members(@PathVariable long id, HttpServletRequest request) {
+        access(id,user(request,"TEACHER","ADMIN"));
+        return db.sql("""
+            select a.id,a.email,a.name from membership m join account a on a.id=m.student_id where m.class_id=? order by a.name
+            """).param(id).query().listOfRows();
+    }
+
+    @PostMapping("/{id}/members")
+    void addMember(@PathVariable long id, @RequestBody Map<String, Object> body, HttpServletRequest request) {
+        access(id,user(request,"ADMIN"));
+        long student = account(body, "STUDENT");
+        db.sql("insert into membership values (?,?) on conflict do nothing").params(id,student).update();
+    }
+
+    @DeleteMapping("/{id}/members/{student}")
+    void removeMember(@PathVariable long id, @PathVariable long student, HttpServletRequest request) {
+        user(request,"ADMIN");
+        db.sql("delete from membership where class_id=? and student_id=?").params(id,student).update();
+    }
+
+    @PatchMapping("/{id}/owner")
+    void assign(@PathVariable long id, @RequestBody Map<String,Object> body, HttpServletRequest request) {
+        access(id,user(request,"ADMIN"));
+        db.sql("update classroom set teacher_id=? where id=?").params(account(body, "TEACHER"),id).update();
+    }
+
+    private long account(Map<String,Object> body, String role) {
+        return db.sql("select id from account where email=? and role=? and active")
+            .params(field(body,"email",254).toLowerCase(Locale.ROOT),role)
+            .query(Long.class).optional().orElseThrow(() -> bad("Select an active " + role.toLowerCase(Locale.ROOT) + "."));
+    }
+}

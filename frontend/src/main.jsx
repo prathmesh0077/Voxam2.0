@@ -1,0 +1,173 @@
+import React, {useEffect, useState} from 'react'
+import {createRoot} from 'react-dom/client'
+import '@fontsource/roboto/400.css'
+import '@fontsource/roboto/500.css'
+import '@fontsource/roboto/700.css'
+import './theme.css'
+import {api, date} from './api'
+import {Classroom} from './classroom'
+import {ExamRoom} from './exam-room'
+import {Admin} from './review'
+
+export function useResource(load, keys, interval) {
+  const [state, setState] = useState({})
+  useEffect(() => {
+    let active = true
+    async function refresh() {
+      try {
+        const data = await load()
+        if (active) setState({data})
+      } catch (error) {
+        if (active) setState(previous => ({...previous, error: error.message}))
+      }
+    }
+    refresh()
+    const timer = interval ? setInterval(refresh, interval) : undefined
+    return () => {active = false; clearInterval(timer)}
+  }, keys)
+  return state
+}
+
+export function Notice({children, error = false}) {
+  return children ? <p role={error ? 'alert' : 'status'} className={error ? 'notice error' : 'notice'}>{children}</p> : null
+}
+
+export function Form({run, children, button, secondary = false}) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function submit(event) {
+    event.preventDefault()
+    const fields = new FormData(event.target)
+    setError('')
+    setBusy(true)
+    try { await run(fields, event.target) }
+    catch (failure) {setError(failure.message)}
+    finally {setBusy(false)}
+  }
+  return <form onSubmit={submit}>
+    {children}
+    <Notice error>{error}</Notice>
+    <button className={secondary ? 'secondary' : 'primary'} disabled={busy}>{busy ? 'Working…' : button}</button>
+  </form>
+}
+
+export function Field({label, children, ...input}) {
+  return <label className="field"><span>{label}</span>{children || <input {...input}/>}</label>
+}
+
+function Auth({onLogin}) {
+  const [activate, setActivate] = useState(location.pathname === '/activate')
+  const [message, setMessage] = useState('')
+  return <div className="welcome">
+    <div className="welcome-art">
+      <Brand/>
+      <div className="voice-decoration" aria-hidden="true">{[24,42,64,95,137,192,137,95,64,42,24].map((n,i) =>
+        <span key={i} style={{height: n}}/>)}</div>
+      <h1>Every answer<br/>starts with a voice.</h1>
+      <p>Oral examinations for your engineering classroom.</p>
+    </div>
+    <section className="welcome-form">
+      <h2>{activate ? 'Activate your account' : 'Sign in to Voxam'}</h2>
+      <p className="muted">{activate ? 'Use the code issued by your college administrator.' : 'Use your approved college email to continue.'}</p>
+      <Notice>{message}</Notice>
+      <Form key={String(activate)} button={activate ? 'Set password' : 'Sign in'} run={async fields => {
+        await api(activate ? '/auth/activate' : '/auth/login','POST',Object.fromEntries(fields))
+        if (activate) { setActivate(false); setMessage('Password saved. Sign in to continue.') }
+        else await onLogin()
+      }}>
+        <Field label="College email" name="email" type="email" autoComplete="username" required/>
+        {activate && <Field label="Activation or reset code" name="code" required/>}
+        <Field label="Password" name="password" type="password" autoComplete={activate ? 'new-password' : 'current-password'} minLength={activate ? 12 : undefined} required/>
+      </Form>
+      <button className="text-button" onClick={() => {setActivate(!activate); setMessage('')}}>
+        {activate ? 'Back to sign in' : 'Activate account or reset password'}
+      </button>
+    </section>
+  </div>
+}
+
+function Brand() {
+  return <a href="/" className="brand"><span className="brand-mark" aria-hidden="true"><i/><i/><i/><i/><i/></span>Voxam</a>
+}
+
+function Dashboard({user}) {
+  const [action, setAction] = useState(false)
+  const [revision, setRevision] = useState(0)
+  const [message, setMessage] = useState('')
+  const {data: classes, error} = useResource(() => api('/classes'),[revision])
+  const teacher = user.role === 'TEACHER'
+  const next = classes?.filter(item => item.next_due &&
+    new Date(item.next_due).getTime() < Date.now() + 7 * 86400000)
+    .sort((a,b) => new Date(a.next_due) - new Date(b.next_due)) || []
+  return <>
+    <div className="page-title"><div><p className="eyebrow">Your workspace</p><h1>Classroom</h1></div>
+      {user.role !== 'ADMIN' && <button className="primary" onClick={() => setAction(!action)} aria-expanded={action}>
+        {teacher ? '+ Create class' : '+ Join class'}</button>}
+    </div>
+    <Notice error>{error}</Notice>
+    <Notice>{message}</Notice>
+    {action && <section className="panel"><h2>{teacher ? 'Create a class' : 'Join a class'}</h2>
+      <Form button={teacher ? 'Create class' : 'Join class'} run={async fields => {
+        const result = await api(teacher ? '/classes' : '/classes/join','POST',Object.fromEntries(fields))
+        setMessage(result.code ? 'Share this join code with your students: ' + result.code : 'You joined the class.')
+        setAction(false)
+        setRevision(revision + 1)
+      }}>
+        {teacher ? <><Field label="Class name" name="name" maxLength={120} required/>
+          <Field label="Section" name="section" maxLength={100} required/></> :
+          <Field label="Class code" name="code" autoCapitalize="none" required/>}
+      </Form>
+    </section>}
+    <section className="panel due">
+      <div className="section-title"><span className="tile-icon" aria-hidden="true">◷</span><div><h2>Due soon</h2><p className="muted">Next 7 days</p></div></div>
+      {next.length === 0 ? <p className="due-empty">No evaluations due in the next 7 days.</p> :
+        <ul className="plain-list">{next.map(item => <li key={item.id}><a href={'/classes/' + item.id}>{item.name}</a>
+          <span>{date(item.next_due)}</span></li>)}</ul>}
+    </section>
+    <section aria-labelledby="classes-label">
+      <div className="section-title grid-title"><h2 id="classes-label">Your classes</h2>
+        {classes && <p className="muted">{classes.length} {classes.length === 1 ? 'class' : 'classes'}</p>}</div>
+      {classes?.length === 0 && <div className="panel empty"><h3>No classes yet</h3>
+        <p className="muted">{teacher ? 'Create a class to schedule your first viva.' : user.role === 'ADMIN'
+          ? 'Classes will appear here when teachers create them.' : 'Enter a join code from your teacher to get started.'}</p></div>}
+      <div className="class-grid">{classes?.map(item => <a key={item.id} href={'/classes/' + item.id} className={'class-card color-' + item.color}>
+        <div className="class-banner"><span className="banner-print" aria-hidden="true"/><span className="class-section">{item.section}</span>
+          <h3>{item.name}</h3></div>
+        <div className="class-meta"><span className="avatar" aria-hidden="true">{item.teacher.slice(0,1)}</span>
+          <div><span>{item.teacher}</span><small>{item.next_due ? 'Next due ' + date(item.next_due) : 'No upcoming evaluation'}</small></div></div>
+      </a>)}</div>
+    </section>
+  </>
+}
+
+function App() {
+  const [session, setSession] = useState()
+  const [error, setError] = useState('')
+  async function refresh() { setSession(await api('/session')) }
+  useEffect(() => {refresh().catch(failure => setError(failure.message))},[])
+  if (error) return <main className="page"><Notice error>{error}</Notice><button onClick={() => location.reload()}>Reload</button></main>
+  if (!session) return <main className="page">Opening Voxam…</main>
+  const {user} = session
+  if (!user) return <Auth onLogin={refresh}/>
+  const [,route,id] = location.pathname.split('/')
+  if (route === 'attempts' && user.role === 'STUDENT' && id) return <ExamRoom id={id}/>
+  return <div className="app">
+    <header className="app-bar"><Brand/><div className="account">
+      <div className="identity"><span>{user.name}</span><small>{user.role.toLowerCase()}</small></div>
+      <button className="secondary" onClick={async () => {
+        try {await api('/auth/logout','POST'); location.assign('/')}
+        catch (failure) {setError(failure.message)}
+      }}>Sign out</button>
+    </div></header>
+    <nav className="nav" aria-label="Main navigation">
+      <a href="/classes" aria-current={route !== 'admin' ? 'page' : undefined}><span aria-hidden="true">▦</span>Classes</a>
+      {user.role === 'ADMIN' && <a href="/admin" aria-current={route === 'admin' ? 'page' : undefined}><span aria-hidden="true">⚙</span>Admin</a>}
+    </nav>
+    <main className="page">
+      {route === 'admin' && user.role === 'ADMIN' ? <Admin/> :
+        route === 'classes' && id ? <Classroom id={id} user={user}/> : <Dashboard user={user}/>}
+    </main>
+  </div>
+}
+
+createRoot(document.getElementById('root')).render(<App/>)

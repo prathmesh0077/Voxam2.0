@@ -1,0 +1,126 @@
+package dev.voxam.classes;
+
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.*;
+
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
+import java.util.*;
+import static dev.voxam.Api.*;
+
+@RestController
+@RequestMapping("/api")
+public class Evaluations {
+    private final JdbcClient db;
+    private final Classroom classrooms;
+
+    public Evaluations(JdbcClient db, Classroom classrooms) {
+        this.db = db;
+        this.classrooms = classrooms;
+    }
+
+    @GetMapping("/classes/{id}/evaluations")
+    List<Map<String,Object>> list(@PathVariable long id, HttpServletRequest request) {
+        var who = user(request);
+        classrooms.access(id, who);
+        return db.sql("""
+            select e.*, a.id as attempt_id, a.state as attempt_state, a.final_mark,
+              e.published and now() between e.opens_at and e.closes_at as accepting
+            from evaluation e left join attempt a on a.evaluation_id=e.id and a.student_id=?
+            where e.class_id=? and (e.published or ?) order by e.closes_at desc
+            """).params(who.id(),id,!who.role().equals("STUDENT")).query().listOfRows();
+    }
+
+    @PostMapping("/classes/{id}/evaluations")
+    @Transactional
+    Map<String, Long> save(@PathVariable long id, @RequestBody Map<String,Object> body, HttpServletRequest request) {
+        classrooms.access(id,user(request,"TEACHER"));
+        return saveDraft(id,null,body);
+    }
+
+    @GetMapping("/evaluations/{id}/draft")
+    Map<String,Object> draft(@PathVariable long id,HttpServletRequest request) {
+        long teacher = user(request,"TEACHER").id();
+        var result = db.sql("""
+            select e.* from evaluation e join classroom c on c.id=e.class_id
+            where e.id=? and c.teacher_id=? and not e.published
+            """).params(id,teacher).query().listOfRows().stream().findFirst().orElseThrow(() -> missing());
+        result.put("criteria",db.sql("select label,description,points from criterion where evaluation_id=? order by id")
+            .param(id).query().listOfRows());
+        return result;
+    }
+
+    @PatchMapping("/evaluations/{id}")
+    @Transactional
+    Map<String,Long> edit(@PathVariable long id,@RequestBody Map<String,Object> body,HttpServletRequest request) {
+        long teacher = user(request,"TEACHER").id();
+        long classroom = db.sql("""
+            select e.class_id from evaluation e join classroom c on c.id=e.class_id
+            where e.id=? and c.teacher_id=? and not e.published for update of e
+            """).params(id,teacher).query(Long.class).optional().orElseThrow(() -> missing());
+        return saveDraft(classroom,id,body);
+    }
+
+    private Map<String,Long> saveDraft(long id,Long existing,Map<String,Object> body) {
+        OffsetDateTime opens = date(body, "opensAt");
+        OffsetDateTime closes = date(body, "closesAt");
+        if (!closes.isAfter(opens)) throw bad("Closing time must follow opening time.");
+        Long syllabus = body.get("syllabusId") == null ? null : (long) number(body,"syllabusId",1,Integer.MAX_VALUE);
+        if (syllabus != null && db.sql("select id from material where id=? and class_id=? and kind='SYLLABUS' and status='READY'")
+            .params(syllabus,id).query(Long.class).optional().isEmpty()) throw bad("Choose a ready syllabus in this class.");
+        boolean project = Boolean.TRUE.equals(body.get("requiresProject"));
+        if (!project && syllabus == null) throw bad("Select a project, syllabus, or both.");
+        int initial = number(body,"initialSeconds",15,3600);
+        int difficulty = number(body,"difficulty",1,5);
+        int cap = number(body,"capSeconds",initial,5400);
+        if (!(body.get("criteria") instanceof List<?> entries) || entries.isEmpty() || entries.size() > 12) {
+            throw bad("Add between 1 and 12 rubric criteria.");
+        }
+        record Rule(String label, String description, int points) {}
+        List<Rule> rubric = new ArrayList<>();
+        for (Object item : entries) {
+            if (!(item instanceof Map<?,?> entry)) throw bad("Invalid rubric criterion.");
+            var values = new HashMap<String, Object>();
+            entry.forEach((key,value) -> values.put(String.valueOf(key), value));
+            rubric.add(new Rule(field(values,"label",100),field(values,"description",800),number(values,"points",1,100)));
+        }
+        if (rubric.stream().mapToInt(Rule::points).sum() != 100) throw bad("Rubric points must add up to 100.");
+        var statement = existing == null ? db.sql("""
+            insert into evaluation(class_id,title,opens_at,closes_at,requires_project,syllabus_id,
+              pass_mark,initial_seconds,cap_seconds,difficulty,difficulty_floor)
+            values (:class,:title,:opens,:closes,:project,:syllabus,:pass,:initial,:cap,:difficulty,:floor) returning id
+            """).param("class",id) : db.sql("""
+            update evaluation set title=:title,opens_at=:opens,closes_at=:closes,requires_project=:project,
+              syllabus_id=:syllabus,pass_mark=:pass,initial_seconds=:initial,cap_seconds=:cap,
+              difficulty=:difficulty,difficulty_floor=:floor where id=:id returning id
+            """).param("id",existing);
+        long evaluation = statement.param("title",field(body,"title",150)).param("opens",opens).param("closes",closes)
+            .param("project",project).param("syllabus",syllabus).param("pass",number(body,"passMark",1,100))
+            .param("initial",initial).param("cap",cap).param("difficulty",difficulty)
+            .param("floor",number(body,"difficultyFloor",1,difficulty)).query(Long.class).single();
+        if (existing != null) db.sql("delete from criterion where evaluation_id=?").param(evaluation).update();
+        for (Rule rule : rubric) {
+            db.sql("insert into criterion(evaluation_id,label,description,points) values (?,?,?,?)")
+                .params(evaluation,rule.label(),rule.description(),rule.points()).update();
+        }
+        return Map.of("id",evaluation);
+    }
+
+    @PostMapping("/evaluations/{id}/publish")
+    void publish(@PathVariable long id, HttpServletRequest request) {
+        var teacher = user(request,"TEACHER");
+        if (db.sql("""
+            update evaluation e set published=true from classroom c where c.id=e.class_id and e.id=? and c.teacher_id=?
+            """).params(id,teacher.id()).update() == 0) throw missing();
+    }
+
+    private OffsetDateTime date(Map<String,Object> body, String field) {
+        try {
+            return OffsetDateTime.parse(field(body,field,40));
+        } catch (DateTimeParseException e) {
+            throw bad("Enter a valid " + field + " time.");
+        }
+    }
+}

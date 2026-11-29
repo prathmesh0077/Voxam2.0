@@ -1,0 +1,217 @@
+package dev.voxam;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.testcontainers.containers.PostgreSQLContainer;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.Predicate;
+import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+import org.springframework.mock.web.MockMultipartFile;
+import java.nio.file.Files;
+import java.io.IOException;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest(properties={"VOXAM_FAKE_PROVIDERS=true","VOXAM_ADMIN_EMAIL=admin@college.example",
+    "VOXAM_ADMIN_PASSWORD=sample-admin-password"})
+@AutoConfigureMockMvc
+class PilotIT {
+    @Autowired MockMvc mvc;
+    @Autowired ObjectMapper json;
+    @Autowired JdbcClient db;
+
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry registry) throws IOException {
+        String url = System.getenv("VOXAM_TEST_DB_URL");
+        if (url == null) {
+            var pg = new PostgreSQLContainer<>("postgres:17-alpine");
+            pg.start();
+            registry.add("spring.datasource.url",pg::getJdbcUrl);
+            registry.add("spring.datasource.username",pg::getUsername);
+            registry.add("spring.datasource.password",pg::getPassword);
+        } else {
+            registry.add("spring.datasource.url",() -> url);
+            registry.add("spring.datasource.username",() -> Objects.requireNonNullElse(System.getenv("VOXAM_TEST_DB_USER"),"voxam"));
+            registry.add("spring.datasource.password",() -> Objects.requireNonNullElse(System.getenv("VOXAM_TEST_DB_PASSWORD"),""));
+        }
+        var directory = Files.createTempDirectory("voxam-it-");
+        registry.add("VOXAM_DATA_DIR",directory::toString);
+    }
+
+    @Test
+    void oneSeatFocusDedupAndFinalMarks() throws Exception {
+        var admin = new Client();
+        admin.login("admin@college.example","sample-admin-password");
+        var teacher = account(admin,"teacher","TEACHER");
+        var student = account(admin,"student","STUDENT");
+        var second = account(admin,"second","STUDENT");
+        var room = teacher.call("POST","/classes",Map.of("name","Software engineering","section","Year 3"),200);
+        long classId = room.path("id").asLong();
+        student.call("POST","/classes/join",Map.of("code",room.path("code").asText()),200);
+        second.call("POST","/classes/join",Map.of("code",room.path("code").asText()),200);
+        student.call("POST","/classes/join",Map.of("code",room.path("code").asText()),200);
+        assertEquals(2,teacher.call("GET","/classes/"+classId+"/members",null,200).size());
+
+        byte[] slides = zip("ppt/slides/slide1.xml",
+            "<p:sld xmlns:p=\"urn:p\" xmlns:a=\"urn:a\"><a:t>Architecture and data validation</a:t></p:sld>");
+        long syllabus = teacher.upload("/classes/"+classId+"/materials","syllabus.pptx",slides);
+        byte[] project = zip("README.md","# Architecture\n\nThe service validates data before writing to the repository.");
+        student.upload("/classes/"+classId+"/submissions","project.zip",project);
+        second.upload("/classes/"+classId+"/submissions","project.zip",project);
+        for (var client : List.of(teacher,student,second)) {
+            var ready = waitFor(client,"/classes/"+classId+"/materials",body ->
+                body.size() >= 2 && java.util.stream.StreamSupport.stream(body.spliterator(),false)
+                    .allMatch(item -> !"PENDING".equals(item.path("status").asText()) &&
+                        !"PROCESSING".equals(item.path("status").asText())));
+            ready.forEach(item -> assertEquals("READY",item.path("status").asText(),item.toString()));
+        }
+        assertTrue(teacher.call("GET","/materials/"+syllabus+"/preview",null,200)
+            .path("text").asText().contains("Architecture and data validation"));
+        var settings = new java.util.HashMap<String,Object>(Map.of(
+            "title","Architecture viva","opensAt",Instant.now().minusSeconds(60).toString(),
+            "closesAt",Instant.now().plusSeconds(3600).toString(),"syllabusId",syllabus,
+            "passMark",50,"initialSeconds",15,"capSeconds",60,"difficulty",3,"difficultyFloor",1,
+            "criteria",List.of(Map.of("label","Architecture","description","Explain the approach","points",100))));
+        settings.put("requiresProject",true);
+        var evaluation = teacher.call("POST","/classes/"+classId+"/evaluations",settings,200);
+        long eval = evaluation.path("id").asLong();
+        teacher.call("POST","/evaluations/"+eval+"/publish",null,200);
+        var start = Map.of("consent",true,"fullscreen",true,"voice",false);
+        String first = prepare(student,eval);
+        String other = prepare(second,eval);
+        student.call("POST",first+"/start",start,200);
+        second.call("POST",other+"/start",start,409);
+        second.call("GET",first,null,404);
+        var event = Map.of("key","first","kind","fullscreen_exit");
+        student.call("POST",first+"/events",event,200);
+        assertEquals(1,student.call("POST",first+"/events",event,200).path("incidents").asInt());
+        student.call("POST",first+"/events",Map.of("key","second","kind","window_blur"),200);
+        var closed = student.call("POST",first+"/events",Map.of("key","third","kind","page_hidden"),200);
+        assertEquals("EVALUATED",closed.path("state").asText());
+        assertEquals("focus_limit",closed.path("reason").asText());
+        var review = teacher.call("GET",first+"/review",null,200);
+        assertEquals(3,review.path("events").size());
+        assertEquals(0,review.path("ai_mark").asInt());
+        var mark = Map.of("mark",18,"version",review.path("version").asInt(),"reason","Teacher assessment");
+        teacher.call("POST",first+"/finalize",mark,200);
+        teacher.call("POST",first+"/finalize",mark,200);
+        assertEquals(18,student.call("GET",first,null,200).path("final_mark").asInt());
+        assertEquals(1,teacher.call("GET",first+"/review",null,200).path("revisions").size());
+        second.call("POST",other+"/start",Map.of("consent",true,"fullscreen",true,"voice",true,"devices",true),200);
+        var active = waitFor(second,other,body -> body.path("turn").path("status").asText().equals("READY"));
+        long turn = active.path("turn").path("id").asLong();
+        String turnPath = "/turns/"+turn;
+        second.call("POST",turnPath+"/ready",null,200);
+        second.call("POST",turnPath+"/recording/start",null,200);
+        byte[] audio = ByteBuffer.allocate(46).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(0x46464952).putInt(38).putInt(0x45564157).putInt(0x20746d66)
+            .putInt(16).putShort((short)1).putShort((short)1).putInt(16000).putInt(32000)
+            .putShort((short)2).putShort((short)16).putInt(0x61746164).putInt(2).putShort((short)0).array();
+        second.wav(turnPath+"/audio-parts/0",audio);
+        second.wav(turnPath+"/audio-parts/0",audio);
+        long attemptId = active.path("id").asLong();
+        db.sql("update attempt set heartbeat_at=? where id=?").params(System.currentTimeMillis()-13000,attemptId).update();
+        var paused = second.call("POST",other+"/heartbeat",null,200);
+        assertEquals("PAUSED",paused.path("state").asText());
+        assertEquals(1,paused.path("turn").path("next_part").asInt());
+        second.call("POST",other+"/resume",Map.of("fullscreen",true),200);
+        second.call("POST",turnPath+"/ready",null,200);
+        db.sql("update attempt set elapsed_ms=15000 where id=?").param(attemptId).update();
+        second.call("POST",turnPath+"/finish",Map.of(),200);
+        waitFor(second,other,body -> body.path("state").asText().equals("EVALUATED"));
+        var graded = teacher.call("GET",other+"/review",null,200);
+        assertEquals(100,graded.path("ai_mark").asInt());
+        assertTrue(graded.path("turns").get(0).path("transcript").asText().contains("validates"));
+        assertEquals(1,graded.path("turns").get(0).path("audio_count").asInt());
+    }
+
+    private JsonNode waitFor(Client client,String path,Predicate<JsonNode> ready) throws Exception {
+        long deadline = System.currentTimeMillis()+10000;
+        JsonNode response = null;
+        while (System.currentTimeMillis()<deadline) {
+            response = client.call("GET",path,null,200);
+            if (ready.test(response)) return response;
+            Thread.sleep(150);
+        }
+        return fail("Timed out waiting for " + path + " " + response);
+    }
+
+    private byte[] zip(String name,String content) throws IOException {
+        var bytes = new ByteArrayOutputStream();
+        try (var zip = new ZipOutputStream(bytes)) {
+            zip.putNextEntry(new ZipEntry(name));
+            zip.write(content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        return bytes.toByteArray();
+    }
+
+    private String prepare(Client student,long evaluation) throws Exception {
+        return "/attempts/"+student.call("POST","/evaluations/"+evaluation+"/attempts",null,200).path("id").asLong();
+    }
+
+    private Client account(Client admin,String name,String role) throws Exception {
+        String email = name + "@college.example";
+        var result = admin.call("POST","/admin/accounts",Map.of("email",email,"name",name,"role",role),200);
+        var client = new Client();
+        var password = "sample-student-password";
+        client.session();
+        client.call("POST","/auth/activate",Map.of("email",email,"code",result.path("code").asText(),"password",password),200);
+        client.login(email,password);
+        return client;
+    }
+
+    private class Client {
+        private final MockHttpSession session = new MockHttpSession();
+        private String csrf;
+
+        void session() throws Exception {
+            csrf = call("GET","/session",null,200).path("csrf").asText();
+        }
+
+        void login(String email,String password) throws Exception {
+            session();
+            call("POST","/auth/login",Map.of("email",email,"password",password),200);
+            session();
+        }
+
+        long upload(String path,String name,byte[] content) throws Exception {
+            var result = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart("/api"+path)
+                .file(new MockMultipartFile("file",name,"application/octet-stream",content))
+                .session(session).header("X-CSRF-Token",csrf)).andExpect(status().isOk()).andReturn();
+            return json.readTree(result.getResponse().getContentAsString()).path("id").asLong();
+        }
+
+        void wav(String path,byte[] bytes) throws Exception {
+            mvc.perform(request(org.springframework.http.HttpMethod.PUT,"/api"+path).contentType("audio/wav")
+                .content(bytes).session(session).header("X-CSRF-Token",csrf)).andExpect(status().isOk());
+        }
+
+        JsonNode call(String method,String path,Object body,int code) throws Exception {
+            MockHttpServletRequestBuilder builder = request(org.springframework.http.HttpMethod.valueOf(method),"/api"+path).session(session);
+            if (csrf != null) builder.header("X-CSRF-Token",csrf);
+            if (body != null) builder.contentType("application/json").content(json.writeValueAsBytes(body));
+            String response = mvc.perform(builder).andExpect(status().is(code)).andReturn().getResponse().getContentAsString();
+            return response.isBlank() ? json.nullNode() : json.readTree(response);
+        }
+    }
+}
